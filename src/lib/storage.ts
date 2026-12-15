@@ -1,0 +1,28 @@
+/**
+ * localStorage 持久化工具。
+ * 第三阶段对接后端 SQLite 后，这里只保留为离线兜底。
+ */
+
+export const STORAGE_KEYS = {
+  profile: 'competimind:profile:v1',
+  plan: 'competimind:plan:v1',
+} as const
+
+export function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return fallback
+    return JSON.parse(raw) as T
+  } catch {
+    // 隐私模式或数据损坏时回退到默认值
+    return fallback
+  }
+}
+
+export function writeStorage<T>(key: string, value: T): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // 存储配额不足或被禁用时静默失败，不影响当前会话使用
+  }
+}

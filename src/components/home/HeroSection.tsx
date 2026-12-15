@@ -1,11 +1,20 @@
 import { ArrowRight, ExternalLink, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { SITE } from '@/config/site'
-import { COMPETITIONS, COMPETITION_SOURCE } from '@/data/competitions'
+import {
+  CATALOG_STATS,
+  COMPETITIONS,
+  COMPETITION_SOURCE,
+} from '@/data/competitions'
+import type { Competition } from '@/types'
 
 /** 首页首屏：价值主张 + 真实竞赛目录预览 */
 export function HeroSection() {
-  const preview = COMPETITIONS.slice(0, 4)
+  // 只展示官网已核验的条目，避免首屏出现不可点击的卡片
+  const preview = COMPETITIONS.filter(
+    (c): c is Competition & { officialSite: string } =>
+      c.linkStatus === 'verified' && c.officialSite !== null,
+  ).slice(0, 4)
 
   return (
     <section className="bg-hero-mesh relative overflow-hidden border-b border-slate-200/70">
@@ -50,7 +59,7 @@ export function HeroSection() {
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
               <span>
                 竞赛数据以中国高等教育学会竞赛目录为基准，官网链接于{' '}
-                {COMPETITION_SOURCE.linkCheckedAt} 逐条实测可访问；未核实的时间、难度与获奖数据一律不展示。
+                {COMPETITION_SOURCE.linkCheckedAt} 逐条实测；未核实的时间、难度与获奖数据一律不展示。
               </span>
             </p>
           </div>
@@ -64,8 +73,8 @@ export function HeroSection() {
                     已核实竞赛目录
                   </p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    当前收录 {COMPETITIONS.length} 项 · 目录共{' '}
-                    {COMPETITION_SOURCE.catalogTotal} 项
+                    目录 {CATALOG_STATS.total}/{CATALOG_STATS.catalogTotal} 项 · 官网已核验{' '}
+                    {CATALOG_STATS.verified} 项
                   </p>
                 </div>
                 <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">

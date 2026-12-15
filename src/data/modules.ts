@@ -34,6 +34,7 @@ export const MODULES: ModuleMeta[] = [
     ],
     value: '减少信息检索成本，避免盲目参赛。',
     stage: '第二阶段',
+    ready: true,
     icon: Compass,
   },
   {

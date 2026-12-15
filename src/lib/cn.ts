@@ -1,7 +1,10 @@
+import { clsx, type ClassValue } from 'clsx'
+import { twMerge } from 'tailwind-merge'
+
 /**
- * 轻量 className 合并工具。
- * 仅做条件过滤与拼接，避免在第一阶段引入额外依赖。
+ * className 合并工具（shadcn/ui 约定）。
+ * clsx 负责条件拼接，tailwind-merge 负责消除冲突的原子类。
  */
-export function cn(...classes: Array<string | false | null | undefined>): string {
-  return classes.filter(Boolean).join(' ')
+export function cn(...inputs: ClassValue[]): string {
+  return twMerge(clsx(inputs))
 }

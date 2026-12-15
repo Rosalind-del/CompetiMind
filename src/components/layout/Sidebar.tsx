@@ -87,7 +87,18 @@ export function Sidebar({
                 <li key={m.id}>
                   <NavLink to={m.path} onClick={onNavigate} className={itemClass}>
                     <Icon className="h-4 w-4 shrink-0" />
-                    {!collapsed && <span>{m.shortName}</span>}
+                    {!collapsed && (
+                      <>
+                        <span className="truncate">{m.shortName}</span>
+                        {m.ready && (
+                          <span
+                            className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                            title="已实现"
+                            aria-label="已实现"
+                          />
+                        )}
+                      </>
+                    )}
                   </NavLink>
                 </li>
               )
@@ -99,9 +110,9 @@ export function Sidebar({
       {!collapsed && (
         <div className="border-t border-slate-100 p-4">
           <div className="rounded-lg bg-slate-50 p-3">
-            <p className="text-xs font-medium text-slate-700">第一阶段</p>
+            <p className="text-xs font-medium text-slate-700">第二阶段进行中</p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              模块页面为规划骨架，交互与数据在第二、三阶段接入。
+              智能竞赛推荐已实现；其余模块仍为规划骨架，按 2.2–2.4 顺序推进。
             </p>
           </div>
         </div>

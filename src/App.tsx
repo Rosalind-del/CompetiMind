@@ -5,6 +5,7 @@ import { PublicLayout } from '@/components/layout/PublicLayout'
 import { MODULES } from '@/data/modules'
 import AppOverviewPage from '@/pages/app/AppOverviewPage'
 import ModulePage from '@/pages/app/ModulePage'
+import RecommendPage from '@/pages/app/RecommendPage'
 import HomePage from '@/pages/HomePage'
 import NotFoundPage from '@/pages/NotFoundPage'
 
@@ -43,7 +44,9 @@ export default function App() {
 
         <Route path="/app" element={<AppLayout />}>
           <Route index element={<AppOverviewPage />} />
-          {MODULES.map((m) => (
+          {/* 模块 2.1：智能竞赛推荐已实现 */}
+          <Route path="recommend" element={<RecommendPage />} />
+          {MODULES.filter((m) => m.id !== 'recommend').map((m) => (
             <Route
               key={m.id}
               path={m.id}

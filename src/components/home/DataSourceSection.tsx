@@ -90,7 +90,7 @@ export function DataSourceSection() {
             </div>
           </dl>
           <p className="mt-4 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-500">
-            后续计划：第二阶段补全 84 项目录并录入官方公告中的时间节点；第三阶段为每条记录建立来源链接、更新时间与版本字段，支持按年份回溯。
+            后续计划：第二阶段录入主办方官方公告中的时间节点，并为每条记录建立来源链接、更新时间与版本字段，支持按年份回溯；第三阶段将目录迁移到数据库并支持后台维护。
           </p>
         </div>
       </div>

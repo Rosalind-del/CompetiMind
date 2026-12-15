@@ -1,11 +1,66 @@
 import { ArrowRight, ShieldCheck } from 'lucide-react'
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
+import { Badge } from '@/components/ui/badge'
 import { SITE } from '@/config/site'
-import { COMPETITIONS, COMPETITION_SOURCE } from '@/data/competitions'
+import {
+  CATALOG_STATS,
+  COMPETITIONS,
+  COMPETITION_SOURCE,
+} from '@/data/competitions'
 import { MODULES } from '@/data/modules'
+import { usePlan } from '@/hooks/usePlan'
+import type { FeaturedGroup } from '@/types'
 
-/** 工作台概览：六大模块入口 + 当前阶段状态 */
+const FEATURED_GROUPS: FeaturedGroup[] = [
+  '数学建模',
+  '人工智能与计算机',
+  '大数据与数据分析',
+  '创新创业',
+  '综合学科',
+]
+
+/** 工作台概览：目录统计 + 六大模块入口 + 重点赛事分布 */
 export default function AppOverviewPage() {
+  const plan = usePlan()
+
+  const groupCounts = useMemo(() => {
+    const counts = new Map<FeaturedGroup, number>()
+    for (const competition of COMPETITIONS) {
+      const group = competition.featured?.group
+      if (group) counts.set(group, (counts.get(group) ?? 0) + 1)
+    }
+    return counts
+  }, [])
+
+  const stats = [
+    {
+      label: '竞赛目录',
+      value: `${CATALOG_STATS.total}/${CATALOG_STATS.catalogTotal}`,
+      hint: '高教学会目录完整覆盖',
+    },
+    {
+      label: '官网已核验',
+      value: String(CATALOG_STATS.verified),
+      hint: `实测日期 ${COMPETITION_SOURCE.linkCheckedAt}`,
+    },
+    {
+      label: '官网待核验',
+      value: String(CATALOG_STATS.pending),
+      hint: '保留条目，不编造链接',
+    },
+    {
+      label: '重点补强赛事',
+      value: String(CATALOG_STATS.featured),
+      hint: '含适合年级、技能、组队与备赛要点',
+    },
+    {
+      label: '我的备赛计划',
+      value: String(plan.count),
+      hint: '本机保存',
+    },
+  ]
+
   return (
     <div className="space-y-8">
       <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
@@ -18,21 +73,30 @@ export default function AppOverviewPage() {
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
           {SITE.slogan}
         </p>
-        <div className="mt-5 flex flex-wrap gap-3 text-xs text-slate-500">
-          <span className="rounded-full bg-slate-100 px-3 py-1">
-            已收录竞赛 {COMPETITIONS.length} 项
-          </span>
-          <span className="rounded-full bg-slate-100 px-3 py-1">
-            目录基准 {COMPETITION_SOURCE.catalogTotal} 项
-          </span>
-          <span className="rounded-full bg-slate-100 px-3 py-1">
-            当前：{SITE.stage}
-          </span>
-        </div>
+
+        <dl className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {stats.map((item) => (
+            <div
+              key={item.label}
+              className="rounded-xl border border-slate-100 bg-slate-50/70 p-4"
+            >
+              <dt className="text-xs text-slate-500">{item.label}</dt>
+              <dd className="mt-1 text-2xl font-bold text-slate-900">
+                {item.value}
+              </dd>
+              <p className="mt-1 text-[11px] text-slate-400">{item.hint}</p>
+            </div>
+          ))}
+        </dl>
       </section>
 
       <section>
-        <h3 className="text-sm font-semibold text-slate-900">核心模块</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900">核心模块</h3>
+          <span className="text-xs text-slate-500">
+            已实现 1 / {MODULES.length}
+          </span>
+        </div>
         <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {MODULES.map((m) => {
             const Icon = m.icon
@@ -42,9 +106,14 @@ export default function AppOverviewPage() {
                   to={m.path}
                   className="group flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md hover:shadow-brand-500/5"
                 >
-                  <span className="bg-brand-gradient grid h-10 w-10 place-items-center rounded-xl text-white">
-                    <Icon className="h-5 w-5" />
-                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="bg-brand-gradient grid h-10 w-10 place-items-center rounded-xl text-white">
+                      <Icon className="h-5 w-5" />
+                    </span>
+                    <Badge variant={m.ready ? 'success' : 'neutral'}>
+                      {m.ready ? '已实现' : `${m.stage}实现`}
+                    </Badge>
+                  </div>
                   <h4 className="mt-4 text-base font-semibold text-slate-900 group-hover:text-brand-700">
                     {m.name}
                   </h4>
@@ -52,7 +121,7 @@ export default function AppOverviewPage() {
                     {m.tagline}
                   </p>
                   <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-brand-600">
-                    查看模块骨架
+                    {m.ready ? '进入模块' : '查看模块骨架'}
                     <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                   </span>
                 </Link>
@@ -63,14 +132,46 @@ export default function AppOverviewPage() {
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900">
+            重点补强赛事分布
+          </h3>
+          <Link
+            to="/app/recommend"
+            className="text-xs font-semibold text-brand-600 hover:text-brand-700"
+          >
+            去推荐页筛选重点赛事 →
+          </Link>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {FEATURED_GROUPS.map((group) => (
+            <Badge key={group} variant="outline" className="px-3 py-1.5">
+              {group} · {groupCounts.get(group) ?? 0} 项
+            </Badge>
+          ))}
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">
+          重点赛事补充了适合年级、核心技能标签、常见组队形态与备赛准备要点，用于支撑可解释的推荐匹配。
+        </p>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
           <ShieldCheck className="h-4 w-4 text-emerald-600" />
           数据真实性约定
         </h3>
-        <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          竞赛收录范围以中国高等教育学会竞赛目录为基准；时间、难度、获奖等字段在核实官方公告前不展示。
-          工作台内的模块页面目前为规划骨架，不含任何业务数据。
-        </p>
+        <ul className="mt-3 space-y-2 text-sm leading-relaxed text-slate-600">
+          <li>
+            收录范围以{COMPETITION_SOURCE.catalogName}为基准，序号 1–84 完整覆盖。
+          </li>
+          <li>
+            官网链接按实测结果标记：已核验 {CATALOG_STATS.verified} 项，待核验{' '}
+            {CATALOG_STATS.pending} 项；待核验条目保留在目录中，不替换为其他链接。
+          </li>
+          <li>
+            学科标签与重点赛事的备赛建议为平台整理，页面已标注"仅供参考"；报名时间、比赛时间、难度与获奖数据在核实官方公告前不展示。
+          </li>
+        </ul>
       </section>
     </div>
   )

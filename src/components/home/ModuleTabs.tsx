@@ -90,8 +90,15 @@ export function ModuleTabs() {
                   </h3>
                   <p className="text-sm text-slate-500">{active.tagline}</p>
                 </div>
-                <span className="ml-auto rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700">
-                  {active.stage}实现
+                <span
+                  className={cn(
+                    'ml-auto rounded-full px-3 py-1 text-xs font-medium',
+                    active.ready
+                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border border-amber-200 bg-amber-50 text-amber-700',
+                  )}
+                >
+                  {active.ready ? '已实现' : `${active.stage}实现`}
                 </span>
               </div>
 
@@ -125,7 +132,7 @@ export function ModuleTabs() {
                   to={active.path}
                   className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold text-brand-600 hover:text-brand-700"
                 >
-                  查看模块骨架
+                  {active.ready ? '进入模块' : '查看模块骨架'}
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </div>
