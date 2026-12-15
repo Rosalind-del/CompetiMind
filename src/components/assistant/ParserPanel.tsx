@@ -24,8 +24,9 @@ import {
 } from '@/data/sampleNotices'
 import { getAgentProvider, PARSE_STEPS } from '@/lib/agent'
 import {
-  isSupportedTextFile,
-  readTextFile,
+  FILE_ACCEPT,
+  isSupportedFile,
+  loadDocumentText,
   UNSUPPORTED_FILE_NOTE,
 } from '@/lib/fileText'
 import { countFoundFields, MISSING_HINT } from '@/lib/noticeParser'
@@ -69,6 +70,7 @@ export function ParserPanel({
   const [isSample, setIsSample] = useState(false)
   const [steps, setSteps] = useState<AgentStep[]>([])
   const [running, setRunning] = useState(false)
+  const [loadingFile, setLoadingFile] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [focus, setFocus] = useState<{
@@ -109,25 +111,35 @@ export function ParserPanel({
 
   const handleFileChange = async (file: File | undefined) => {
     if (!file) return
-    if (!isSupportedTextFile(file.name)) {
+    if (!isSupportedFile(file.name)) {
       setMessage(UNSUPPORTED_FILE_NOTE)
       return
     }
+    setLoadingFile(true)
+    setMessage(null)
     try {
-      const content = await readTextFile(file)
+      const { text: content, message: note } = await loadDocumentText(file)
       setText(content)
       setIsSample(false)
-      setMessage(`已读取文件「${file.name}」，共 ${content.length} 字。`)
+      setMessage(note)
       setSteps([])
-    } catch {
-      setMessage('文件读取失败，请确认文件为 UTF-8 编码的 .txt / .md 文本。')
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : '文件读取失败，请确认文件格式为 .pdf / .docx / .txt / .md。',
+      )
+    } finally {
+      setLoadingFile(false)
     }
   }
 
   const handleParse = async () => {
     const trimmed = text.trim()
     if (trimmed.length === 0) {
-      setMessage('请先粘贴竞赛通知文本，或上传 .txt / .md 文件，或加载脱敏虚构示例。')
+      setMessage(
+        '请先粘贴竞赛通知文本，或上传 .pdf / .docx / .txt / .md 文件，或加载脱敏虚构示例。',
+      )
       return
     }
     setRunning(true)
@@ -183,7 +195,7 @@ export function ParserPanel({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md,text/plain,text/markdown"
+            accept={FILE_ACCEPT}
             onChange={(e) => {
               void handleFileChange(e.target.files?.[0])
               e.target.value = ''
@@ -194,10 +206,11 @@ export function ParserPanel({
             type="button"
             variant="outline"
             size="sm"
+            disabled={loadingFile}
             onClick={() => fileInputRef.current?.click()}
           >
             <FileUp className="h-3.5 w-3.5" />
-            上传 .txt / .md
+            {loadingFile ? '正在提取文本…' : '上传 .pdf / .docx / .txt / .md'}
           </Button>
 
           {SAMPLE_NOTICES.map((sample) => (

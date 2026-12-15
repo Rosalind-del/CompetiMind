@@ -1,0 +1,367 @@
+"""CompetiMind 后端（第三阶段）—— FastAPI + SQLite + PDF/Word 文档解析。
+
+启动：
+    cd backend
+    .venv/Scripts/python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+
+接口文档：
+    http://127.0.0.1:8000/docs
+
+生产静态托管（为第六阶段一键部署铺路）：
+    若项目根目录存在 dist/ 构建产物，本服务会同时托管前端静态资源，
+    并对非 /api/*、非 /docs 的路径做 SPA 路由回退，单端口即可运行整站。
+"""
+
+from __future__ import annotations
+
+import io
+import os
+from pathlib import Path
+from typing import Any
+
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+import db
+
+BASE_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BASE_DIR.parent
+DIST_DIR = ROOT_DIR / "dist"
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 单文件上限 10MB
+SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".txt", ".md")
+
+app = FastAPI(
+    title="CompetiMind API",
+    description="竞智通后端：工作台数据持久化（SQLite）与 PDF / Word 文档解析。",
+    version="0.3.0",
+)
+
+# 开发期允许前端开发服务器跨域访问（生产为同源托管，不受影响）
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    db.init_db()
+
+
+# --------------------------------------------------------------------------- #
+# 响应模型
+# --------------------------------------------------------------------------- #
+
+
+class HealthResponse(BaseModel):
+    status: str = Field(description="后端状态：ok 表示服务正常")
+    service: str
+    version: str
+    sqliteReady: bool = Field(description="SQLite 是否就绪（建表成功且可读写）")
+    database: str = Field(description="数据库文件相对路径")
+    tables: list[str] = Field(default_factory=list, description="已建立的数据表")
+    pdfSupported: bool = Field(description="是否支持 PDF 文本提取（pypdf）")
+    docxSupported: bool = Field(description="是否支持 Word 文本提取（python-docx）")
+    textSupported: bool = Field(description="是否支持 .txt / .md 纯文本")
+    maxUploadMB: int
+    llmConfigured: bool = Field(description="大模型是否已配置（第四阶段启用）")
+    serverTime: str
+
+
+class ExtractResponse(BaseModel):
+    filename: str
+    fileType: str = Field(description="pdf / docx / txt / md")
+    text: str = Field(description="提取后的纯文本")
+    charCount: int
+    pageCount: int | None = Field(default=None, description="PDF 页数；非 PDF 为 null")
+    paragraphCount: int = Field(description="段落数（非空段落 / 表格行）")
+    pages: list[dict[str, Any]] | None = Field(
+        default=None, description="PDF 逐页文本（保留页码信息）"
+    )
+    warnings: list[str] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# 健康检查
+# --------------------------------------------------------------------------- #
+
+
+def _module_available(name: str) -> bool:
+    try:
+        __import__(name)
+        return True
+    except Exception:
+        return False
+
+
+@app.get("/api/health", response_model=HealthResponse, tags=["系统"])
+def health() -> HealthResponse:
+    """后端状态、SQLite 就绪状态、文档解析支持状态。"""
+    ready = db.is_ready()
+    return HealthResponse(
+        status="ok",
+        service="competimind-backend",
+        version=app.version,
+        sqliteReady=ready,
+        database=str(db.DB_PATH.relative_to(ROOT_DIR)).replace("\\", "/"),
+        tables=db.list_tables() if ready else [],
+        pdfSupported=_module_available("pypdf"),
+        docxSupported=_module_available("docx"),
+        textSupported=True,
+        maxUploadMB=MAX_UPLOAD_BYTES // (1024 * 1024),
+        llmConfigured=bool(os.environ.get("COMPETIMIND_LLM_API_KEY")),
+        serverTime=db.now_iso(),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# 工作台数据持久化
+# --------------------------------------------------------------------------- #
+
+
+def _ensure_section(section: str) -> None:
+    if section not in db.SECTIONS:
+        raise HTTPException(
+            status_code=404,
+            detail=f"未知的 section：{section}；可选值：{', '.join(db.SECTIONS)}",
+        )
+
+
+@app.get("/api/workspace", tags=["工作台数据"])
+def get_workspace() -> dict[str, Any]:
+    """一次汇总拉取全部模块数据（profile / plan / planning / calendar / assistant / archives / projects）。"""
+    return db.read_all()
+
+
+@app.get("/api/workspace/{section}", tags=["工作台数据"])
+def get_section(section: str) -> dict[str, Any]:
+    """读取单个模块的数据。"""
+    _ensure_section(section)
+    return db.read_section(section)
+
+
+@app.put("/api/workspace/{section}", tags=["工作台数据"])
+def put_section(section: str, payload: Any = Body(...)) -> dict[str, Any]:
+    """整体保存单个模块的数据（事务内整段替换，并记录 updated_at）。"""
+    _ensure_section(section)
+    return db.write_section(section, payload)
+
+
+# --------------------------------------------------------------------------- #
+# 文档解析
+# --------------------------------------------------------------------------- #
+
+
+def _decode_text(raw: bytes) -> str:
+    for encoding in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise HTTPException(
+        status_code=400,
+        detail="文本文件编码无法识别，请将文件另存为 UTF-8 后重试。",
+    )
+
+
+def _extract_pdf(raw: bytes) -> tuple[str, int, int, list[dict[str, Any]], list[str]]:
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:  # pragma: no cover - 依赖缺失时的兜底
+        raise HTTPException(
+            status_code=500, detail="后端未安装 pypdf，无法解析 PDF。"
+        ) from exc
+
+    try:
+        reader = PdfReader(io.BytesIO(raw))
+        if reader.is_encrypted:
+            try:
+                reader.decrypt("")
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail="该 PDF 已加密，请先解除密码保护后再上传。",
+                ) from exc
+        pages: list[dict[str, Any]] = []
+        for index, page in enumerate(reader.pages, start=1):
+            try:
+                page_text = page.extract_text() or ""
+            except Exception:
+                page_text = ""
+            pages.append({"page": index, "text": page_text.strip()})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400, detail=f"PDF 文件无法读取或已损坏：{exc}"
+        ) from exc
+
+    warnings: list[str] = []
+    empty_pages = [item["page"] for item in pages if not item["text"]]
+    if pages and len(empty_pages) == len(pages):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "未从该 PDF 中提取到任何文字，疑似扫描件或图片型 PDF。"
+                "请上传文字版 PDF，或先转换为 .txt / .md 后再试。"
+            ),
+        )
+    if empty_pages:
+        warnings.append(f"第 {'、'.join(map(str, empty_pages[:10]))} 页未提取到文字（可能为图片页）。")
+
+    blocks = [
+        f"【第 {item['page']} 页】\n{item['text']}" for item in pages if item["text"]
+    ]
+    text = "\n\n".join(blocks)
+    paragraph_count = sum(
+        1
+        for item in pages
+        for line in item["text"].splitlines()
+        if line.strip()
+    )
+    return text, len(pages), paragraph_count, pages, warnings
+
+
+def _extract_docx(raw: bytes) -> tuple[str, int, list[str]]:
+    try:
+        from docx import Document
+    except ImportError as exc:  # pragma: no cover - 依赖缺失时的兜底
+        raise HTTPException(
+            status_code=500, detail="后端未安装 python-docx，无法解析 Word 文档。"
+        ) from exc
+
+    try:
+        document = Document(io.BytesIO(raw))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Word 文件无法读取：{exc}。请确认上传的是 .docx 格式"
+                "（旧版 .doc 需先另存为 .docx）。"
+            ),
+        ) from exc
+
+    lines: list[str] = []
+    for paragraph in document.paragraphs:
+        content = paragraph.text.strip()
+        if content:
+            lines.append(content)
+
+    warnings: list[str] = []
+    for table_index, table in enumerate(document.tables, start=1):
+        table_lines: list[str] = []
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells]
+            line = " | ".join(cell for cell in cells if cell)
+            if line:
+                table_lines.append(line)
+        if table_lines:
+            lines.append(f"【表格 {table_index}】")
+            lines.extend(table_lines)
+
+    if not lines:
+        raise HTTPException(
+            status_code=422,
+            detail="未从该 Word 文档中提取到任何文字，请确认文档内容不为空且非纯图片。",
+        )
+
+    return "\n".join(lines), len(lines), warnings
+
+
+@app.post("/api/documents/extract", response_model=ExtractResponse, tags=["文档解析"])
+async def extract_document(file: UploadFile = File(...)) -> ExtractResponse:
+    """上传 .pdf / .docx / .txt / .md 文件，返回提取后的纯文本。"""
+    filename = file.filename or "未命名文件"
+    suffix = Path(filename).suffix.lower()
+
+    if suffix not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"不支持的文件格式「{suffix or '未知'}」，"
+                f"目前支持：{'、'.join(SUPPORTED_EXTENSIONS)}。"
+            ),
+        )
+
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="上传的文件内容为空。")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"文件过大（{len(raw) / 1024 / 1024:.1f} MB），"
+                f"单文件上限为 {MAX_UPLOAD_BYTES // 1024 // 1024} MB。"
+            ),
+        )
+
+    pages: list[dict[str, Any]] | None = None
+    page_count: int | None = None
+    warnings: list[str] = []
+
+    if suffix == ".pdf":
+        text, page_count, paragraph_count, pages, warnings = _extract_pdf(raw)
+        file_type = "pdf"
+    elif suffix == ".docx":
+        text, paragraph_count, warnings = _extract_docx(raw)
+        file_type = "docx"
+    else:
+        text = _decode_text(raw)
+        file_type = suffix.lstrip(".")
+        paragraph_count = sum(1 for line in text.splitlines() if line.strip())
+
+    if not text.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="未提取到任何文字内容，请确认文件不是空白文档或纯图片。",
+        )
+
+    return ExtractResponse(
+        filename=filename,
+        fileType=file_type,
+        text=text,
+        charCount=len(text),
+        pageCount=page_count,
+        paragraphCount=paragraph_count,
+        pages=pages,
+        warnings=warnings,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# 生产静态托管 + SPA 路由回退
+# --------------------------------------------------------------------------- #
+
+if DIST_DIR.is_dir():
+    assets_dir = DIST_DIR / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        """托管 dist/ 静态资源；未命中的非 API 路径回退到 index.html。"""
+        if full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        candidate = (DIST_DIR / full_path).resolve()
+        if (
+            full_path
+            and str(candidate).startswith(str(DIST_DIR.resolve()))
+            and candidate.is_file()
+        ):
+            return FileResponse(candidate)
+        index_file = DIST_DIR / "index.html"
+        if index_file.is_file():
+            return FileResponse(index_file)
+        return JSONResponse(status_code=404, content={"detail": "前端构建产物缺失"})

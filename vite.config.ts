@@ -14,5 +14,12 @@ export default defineConfig({
   server: {
     port: 5173,
     open: false,
+    // 第三阶段：把 /api 转发到本地 FastAPI 后端
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+    },
   },
 })

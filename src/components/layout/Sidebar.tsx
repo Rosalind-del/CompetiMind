@@ -2,6 +2,7 @@ import { LayoutDashboard, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { MODULES } from '@/data/modules'
 import { cn } from '@/lib/cn'
+import { BackendStatusBadge } from './BackendStatusBadge'
 import { BrandLogo } from './BrandLogo'
 
 interface SidebarProps {
@@ -108,13 +109,14 @@ export function Sidebar({
       </nav>
 
       {!collapsed && (
-        <div className="border-t border-slate-100 p-4">
+        <div className="space-y-3 border-t border-slate-100 p-4">
+          <BackendStatusBadge />
           <div className="rounded-lg bg-slate-50 p-3">
             <p className="text-xs font-medium text-slate-700">
-              第二阶段已完成
+              第三阶段已完成
             </p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              六大核心模块已全部实现，数据保存在本机浏览器；第三阶段接入后端与数据库。
+              前后端与文档解析已打通：数据同步到 SQLite，支持 .pdf / .docx 提取；后端未启动时自动离线。
             </p>
           </div>
         </div>

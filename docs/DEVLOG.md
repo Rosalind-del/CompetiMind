@@ -458,3 +458,79 @@
 2. 将 localStorage 数据层迁移为接口调用，保留离线兜底；
 3. 完成后构建 + 验证 + 提交 + 追加本记录。
 
+---
+
+## 2026-12-15 · 第三阶段（FastAPI + SQLite 后端 + PDF/Word 文档解析）
+
+开始前确认工作区位于第二阶段收官提交。本轮目标：把数据层从「纯浏览器 localStorage」升级为「localStorage + SQLite 双写」，并打通真实的 PDF / Word 文档解析。
+
+### 1. 后端工程（backend/）
+
+- **环境**：Python 3.13（实测 3.13.14），虚拟环境 `backend/.venv`；`.gitignore` 新增 `backend/.venv/`、`backend/data/*.db(.db-shm/.db-wal)`、`backend/.env`、`backend/__pycache__/`，虚拟环境与数据库文件不提交。
+- **依赖**（`backend/requirements.txt`）：fastapi、uvicorn、pydantic、python-multipart、pypdf、python-docx。全部为纯 Python 轮子，Windows 下无需 C++ 编译工具链。
+- **安装过程中的问题**：默认 PyPI 与清华镜像在本机网络下均连接失败（SSL EOF），改用腾讯云镜像 `https://mirrors.cloud.tencent.com/pypi/simple` 安装成功。实测版本：fastapi 0.168.1、pydantic 2.14.4、pypdf 7.4.0。
+- **SQLite**（`backend/db.py`）：数据库固定为 `backend/data/competimind.db`，启动时自动建目录与建表（WAL 模式）。共 11 张表：
+  `workspace_sections`（各模块同步元信息与 updated_at）、`workspace_meta`（如当前选中项目）、`student_profile`、`plan_items`、`competition_plans`、`calendar_nodes`、`parsed_notices`、`compliance_reports`、`advisor_messages`、`profile_records`、`competition_projects`。
+  主键与常用查询字段落列，嵌套结构（解析字段、任务清单、成员/任务/文档/里程碑）以 JSON payload 列无损保存，保证与前端数据结构完全一致地往返；每个 section 的保存为「单事务整段替换」。
+- **接口**（`backend/main.py`，Swagger 见 `/docs`）：
+  - `GET /api/health`：后端状态、`sqliteReady`、表清单、`pdfSupported` / `docxSupported` / `textSupported`、`maxUploadMB`、`llmConfigured`（当前 false，第四阶段启用）；
+  - `GET /api/workspace`：一次汇总拉取 7 个 section；`GET|PUT /api/workspace/{section}`：单模块读写（profile / plan / planning / calendar / assistant / archives / projects），未知 section 返回 404 并列出可选值；
+  - `POST /api/documents/extract`：multipart 上传，支持 `.pdf`（pypdf 逐页提取，保留页码信息）、`.docx`（python-docx 提取段落与表格文本）、`.txt`、`.md`；单文件上限 10MB；返回纯文本、字符数、页数/段落数、文件类型与 PDF 逐页数组；对不支持格式、空文件、超限、加密 PDF、损坏文件、扫描件/图片型 PDF（提取不到任何文字）分别给出中文友好提示。
+- **生产静态托管**：若根目录存在 `dist/`，后端同时托管前端静态资源，并对非 `/api/*`、非 `/docs` 的路径做 SPA 路由回退，为第六阶段单端口部署铺路。
+
+### 2. 前后端联调与离线自动降级
+
+- `vite.config.ts` 新增开发代理：`/api` → `http://127.0.0.1:8000`。
+- 新增 `src/lib/api.ts`（前端 API 客户端 + 同步层）：
+  - 渲染前调用一次 `bootstrapWorkspace()`：探测 `/api/health`（2.5s 超时）。后端在线则 `GET /api/workspace` 做首次双向同步——数据库已初始化的模块以 SQLite 为准覆盖本地；数据库初次为空而本地有数据的模块自动迁移写入 SQLite；后端未启动则保持纯 localStorage 模式，不阻塞渲染、不报错。
+  - `src/lib/storage.ts` 增加写入监听（`setStorageWriteListener`）：任何 `writeStorage` 都会触发对应 section 的防抖同步（700ms），即「先写本地、再同步后端」。
+  - 运行状态通过 `useSyncExternalStore` 订阅，供界面徽标使用。
+- 新增 `src/components/layout/BackendStatusBadge.tsx`：工作台顶栏与侧边栏底部展示「后端已连接 · SQLite」（绿色）/「本地离线模式」（灰色）。
+
+### 3. 智能体 1 / 智能体 2 的文件上传升级
+
+- `src/lib/fileText.ts`：新增 `.pdf` / `.docx` 支持与统一的 `loadDocumentText()`——纯文本本地读取，`.pdf` / `.docx` 调用后端提取；后端未启动时抛出友好提示（先启动后端或改传 `.txt` / `.md`）。
+- `ParserPanel.tsx`、`ReviewerPanel.tsx`：文件选择器开放 `.pdf / .docx / .txt / .md`，上传后自动把提取文本填入输入框，并提示页数/段落数与字数；移除此前「PDF/Word 尚未支持」的旧提示，页面文案同步更新。
+
+### 4. 清理与收尾
+
+- 删除第二阶段遗留且已无引用的骨架页 `src/pages/app/ModulePage.tsx`。
+- `src/config/site.ts`：`SITE.stage` 更新为「第三阶段完成 · 前后端与文档解析已打通」，版本号 0.3.0，`ROADMAP` 第三阶段状态改为「已完成」。
+- 侧边栏底部阶段说明更新为第三阶段。
+
+### 5. 验证记录
+
+| 验证项 | 结果 |
+| --- | --- |
+| 后端启动 | `http://127.0.0.1:8000` 正常，`/docs` 返回 200 |
+| `GET /api/health` | `status=ok`、`sqliteReady=true`、11 张表齐全、`pdfSupported/docxSupported=true`、`llmConfigured=false` |
+| 数据库读写 | `PUT /api/workspace/plan` 写入 2 条 → `GET` 回读一致，`updatedAt` 正常记录；未知 section 返回 404 提示 |
+| `POST /api/documents/extract`（临时生成的示例文件，测完已删除） | `.docx`（含标题、段落、表格）提取 6 段 / 88 字；2 页 `.pdf` 提取 2 页并保留页码；`.txt` 正常；`.csv` 提示不支持格式；空文件提示内容为空；损坏 PDF 提示无法读取 |
+| 静态托管 | `/` 与 `/app/recommend` 均返回 200 的 `index.html`（SPA 回退），`/api/*` 仍走接口 |
+| 前端代理 | `http://127.0.0.1:5173/api/health` 正常转发到后端 |
+| `npm run lint`（oxlint） | 0 warnings / 0 errors（85 个文件） |
+| `npm run build`（tsc -b + vite build） | 通过，产物 CSS 43.81 kB、JS 667.40 kB（gzip 194.36 kB）；仅有原有的大包体积提示，无错误 |
+
+说明：按本轮要求，前端只执行 lint 与 build，未安装 puppeteer、未编写无头浏览器脚本；联调验证使用 curl 与临时生成的测试文件（验证后已删除，数据库中的测试数据也已清空）。页面交互待用户验收。
+
+### 6. 遇到的问题与处理
+
+| 问题 | 处理 |
+| --- | --- |
+| 默认 PyPI / 清华镜像 SSL 连接失败 | 改用腾讯云镜像安装依赖 |
+| PDF 分支返回 500（`paragraph_count` 未赋值） | `_extract_pdf` 补返回段落数，调用处同步解包；重启后复测通过 |
+| 测试用的 `/tmp` 路径 Windows Python 无法识别 | 临时文件改放在工作区外的临时目录，测试后删除 |
+
+### 7. 本次未做（边界）
+
+- 未接入大模型（`llmConfigured=false`，规划生成器与 AgentProvider 接口已预留）；
+- 未做登录、账号体系与权限，数据按单机单用户设计；
+- 未做跨设备冲突合并：后端已初始化的模块以 SQLite 为准覆盖本地；
+- 平台仍不录入、不推测主办方官方时间与获奖结果。
+
+### 8. 下一步：第四阶段（接入 AI 能力）
+
+1. 选型大模型 API，替换 `getAgentProvider()` 与 `PlanGenerator` 的默认实现；
+2. 设计提示词与结果校验策略，保留规则引擎作为降级方案；
+3. 完成后构建 + 验证 + 提交 + 追加本记录。
+

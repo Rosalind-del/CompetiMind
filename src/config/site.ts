@@ -6,8 +6,8 @@ export const SITE = {
   slogan: '让竞赛选择更精准，让项目规划更高效，让每一次努力都有迹可循。',
   positioning:
     '面向大学生的 AI 竞赛服务平台，利用人工智能帮助大学生解决竞赛信息分散、选赛困难、备赛规划不清晰、竞赛过程难以管理等问题。',
-  version: '0.2.0',
-  stage: '第二阶段完成 · 六大模块已全部实现',
+  version: '0.3.0',
+  stage: '第三阶段完成 · 前后端与文档解析已打通',
 } as const
 
 /** 顶部导航（首页锚点 + 工作台入口） */
@@ -37,8 +37,9 @@ export const ROADMAP = [
   {
     phase: '第三阶段',
     title: '后端与数据库',
-    status: '未开始',
-    summary: 'FastAPI + SQLite，实现用户、竞赛、项目、档案的数据持久化与接口。',
+    status: '已完成',
+    summary:
+      'FastAPI + SQLite 落地工作台数据持久化，PDF / Word 文档解析接口打通，前端支持离线自动降级。',
   },
   {
     phase: '第四阶段',

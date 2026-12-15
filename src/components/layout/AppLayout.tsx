@@ -4,6 +4,7 @@ import { Link, Outlet, useLocation } from 'react-router-dom'
 import { SITE } from '@/config/site'
 import { getModuleById } from '@/data/modules'
 import { cn } from '@/lib/cn'
+import { BackendStatusBadge } from './BackendStatusBadge'
 import { Sidebar } from './Sidebar'
 
 /** 工作台布局：侧边栏 + 顶栏 + 内容区，适配桌面与手机 */
@@ -71,6 +72,7 @@ export function AppLayout() {
           </div>
 
           <div className="flex shrink-0 items-center gap-3">
+            <BackendStatusBadge className="hidden md:inline-flex" />
             <span className="hidden rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 sm:inline-flex">
               {SITE.stage}
             </span>

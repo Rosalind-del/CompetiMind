@@ -21,8 +21,9 @@ import { CHECK_STEPS, getAgentProvider } from '@/lib/agent'
 import { COMPLIANCE_DISCLAIMER } from '@/lib/compliance'
 import { formatFullDate } from '@/lib/date'
 import {
-  isSupportedTextFile,
-  readTextFile,
+  FILE_ACCEPT,
+  isSupportedFile,
+  loadDocumentText,
   UNSUPPORTED_FILE_NOTE,
 } from '@/lib/fileText'
 import { cn } from '@/lib/cn'
@@ -86,6 +87,7 @@ export function ReviewerPanel({
   const [workIsSample, setWorkIsSample] = useState(false)
   const [steps, setSteps] = useState<AgentStep[]>([])
   const [running, setRunning] = useState(false)
+  const [loadingFile, setLoadingFile] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [activeCheckId, setActiveCheckId] = useState<string | null>(null)
   const noticeFileRef = useRef<HTMLInputElement>(null)
@@ -128,12 +130,14 @@ export function ReviewerPanel({
     target: 'notice' | 'work',
   ) => {
     if (!file) return
-    if (!isSupportedTextFile(file.name)) {
+    if (!isSupportedFile(file.name)) {
       setMessage(UNSUPPORTED_FILE_NOTE)
       return
     }
+    setLoadingFile(true)
+    setMessage(null)
     try {
-      const content = await readTextFile(file)
+      const { text: content, message: note } = await loadDocumentText(file)
       if (target === 'notice') {
         setNoticeText(content)
         setNoticeIsSample(false)
@@ -141,9 +145,15 @@ export function ReviewerPanel({
         setWorkText(content)
         setWorkIsSample(false)
       }
-      setMessage(`已读取文件「${file.name}」，共 ${content.length} 字。`)
-    } catch {
-      setMessage('文件读取失败，请确认文件为 UTF-8 编码的 .txt / .md 文本。')
+      setMessage(note)
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : '文件读取失败，请确认文件格式为 .pdf / .docx / .txt / .md。',
+      )
+    } finally {
+      setLoadingFile(false)
     }
   }
 
@@ -260,7 +270,7 @@ export function ReviewerPanel({
                 <input
                   ref={noticeFileRef}
                   type="file"
-                  accept=".txt,.md,text/plain,text/markdown"
+                  accept={FILE_ACCEPT}
                   onChange={(e) => {
                     void handleFile(e.target.files?.[0], 'notice')
                     e.target.value = ''
@@ -271,10 +281,11 @@ export function ReviewerPanel({
                   type="button"
                   variant="outline"
                   size="sm"
+                  disabled={loadingFile}
                   onClick={() => noticeFileRef.current?.click()}
                 >
                   <FileUp className="h-3.5 w-3.5" />
-                  上传 .txt / .md
+                  {loadingFile ? '正在提取文本…' : '上传 .pdf / .docx / .txt / .md'}
                 </Button>
                 {SAMPLE_NOTICES.map((sample) => (
                   <Button
@@ -327,7 +338,7 @@ export function ReviewerPanel({
             <input
               ref={workFileRef}
               type="file"
-              accept=".txt,.md,text/plain,text/markdown"
+              accept={FILE_ACCEPT}
               onChange={(e) => {
                 void handleFile(e.target.files?.[0], 'work')
                 e.target.value = ''
@@ -338,10 +349,11 @@ export function ReviewerPanel({
               type="button"
               variant="outline"
               size="sm"
+              disabled={loadingFile}
               onClick={() => workFileRef.current?.click()}
             >
               <FileUp className="h-3.5 w-3.5" />
-              上传 .txt / .md
+              {loadingFile ? '正在提取文本…' : '上传 .pdf / .docx / .txt / .md'}
             </Button>
             {SAMPLE_WORKS.map((sample) => (
               <Button

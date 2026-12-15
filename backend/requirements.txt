@@ -1,0 +1,11 @@
+# CompetiMind 后端依赖（第三阶段）
+# 全部为纯 Python 轮子，兼容 Python 3.13 / Windows，无需 C++ 编译工具链。
+
+fastapi>=0.115.0
+uvicorn>=0.32.0
+pydantic>=2.9.0
+python-multipart>=0.0.12
+
+# 文档解析：pypdf（PDF）+ python-docx（Word），均为纯 Python 实现
+pypdf>=5.1.0
+python-docx>=1.1.2

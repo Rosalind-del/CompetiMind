@@ -1,6 +1,7 @@
 /**
  * localStorage 持久化工具。
- * 第三阶段对接后端 SQLite 后，这里只保留为离线兜底。
+ * 第三阶段已接入后端 SQLite：localStorage 继续作为本地缓存与离线兜底，
+ * 每次写入都会通知同步层（src/lib/api.ts）把对应模块防抖同步到后端。
  */
 
 export const STORAGE_KEYS = {
@@ -24,6 +25,15 @@ export const STORAGE_KEYS = {
   activeProject: 'competimind:projects:active:v1',
 } as const
 
+/** 写入监听：由同步层注册，用于把变更同步到后端 SQLite */
+export type StorageWriteListener = (key: string) => void
+
+let writeListener: StorageWriteListener | null = null
+
+export function setStorageWriteListener(listener: StorageWriteListener | null): void {
+  writeListener = listener
+}
+
 export function readStorage<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key)
@@ -41,4 +51,5 @@ export function writeStorage<T>(key: string, value: T): void {
   } catch {
     // 存储配额不足或被禁用时静默失败，不影响当前会话使用
   }
+  writeListener?.(key)
 }

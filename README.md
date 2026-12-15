@@ -4,13 +4,14 @@
 
 面向大学生的 AI 竞赛服务平台，解决竞赛信息分散、选赛困难、备赛规划不清晰、竞赛过程难以管理等问题。
 
-当前进度：**第二阶段完成 · 六大核心模块已全部实现**
+当前进度：**第三阶段完成 · 前后端与文档解析已打通**
 - 第一阶段（基础架构 + 设计系统 + 首页）：已完成
 - 模块 2.1（84 项竞赛目录 + 工作台概览 + 智能竞赛推荐）：已完成
 - 模块 2.2（AI 竞赛规划 + 竞赛日历）：已完成
 - 模块 2.3（AI 备赛助手 · 多智能体协作工作台）：已完成
 - 模块 2.4（个人竞赛档案 + 竞赛项目管理）：已完成
-- 第三阶段（后端与数据库）：未开始
+- 第三阶段（FastAPI + SQLite 后端 + PDF/Word 文档解析）：已完成
+- 第四阶段（接入大模型）：未开始
 
 ## 技术栈
 
@@ -19,26 +20,47 @@
 | 前端 | React 19 + TypeScript + Vite 8 |
 | UI | Tailwind CSS 4 + 自建设计令牌（蓝紫主色）；按 shadcn/ui 组件结构落地 Button / Badge / Dialog；图标 lucide-react |
 | 路由 | react-router-dom 7 |
-| 本地持久化 | localStorage（第三阶段迁移到后端） |
-| 后端 | Python FastAPI（第三阶段） |
-| 数据库 | SQLite（第三阶段） |
+| 本地持久化 | localStorage（本地缓存 + 离线兜底） |
+| 后端 | Python 3.13 + FastAPI + Uvicorn（第三阶段） |
+| 数据库 | SQLite（第三阶段，`backend/data/competimind.db`） |
+| 文档解析 | pypdf（PDF）+ python-docx（Word），均为纯 Python 轮子 |
 | AI | 大语言模型 API（第四阶段，待选型） |
 
 ## 快速开始
 
-环境要求：Node.js ≥ 20（开发环境实测 v22.23.4）、npm ≥ 10。
+环境要求：Node.js ≥ 20（开发环境实测 v22.23.4）、npm ≥ 10、Python ≥ 3.13。
 
 ```bash
 # 1. 进入项目目录
 cd Desktop/CompetiMind
 
-# 2. 安装依赖
+# 2. 安装前端依赖
 npm install
 
-# 3. 启动开发服务器
+# 3. 启动前端开发服务器
 npm run dev
 # 浏览器访问 http://localhost:5173
+```
 
+后端（第三阶段新增，首次需创建虚拟环境并安装依赖）：
+
+```bash
+# 1. 进入后端目录并创建虚拟环境
+cd backend
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt   # Windows
+# .venv/bin/python -m pip install -r requirements.txt         # macOS / Linux
+
+# 2. 启动后端（http://127.0.0.1:8000，接口文档见 /docs）
+.venv/Scripts/python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+- 前端开发服务器已配置代理：`/api` 自动转发到 `http://127.0.0.1:8000`。
+- **后端未启动时前端不会报错**：自动降级为纯浏览器 localStorage 模式，工作台顶栏与侧边栏底部显示「本地离线模式」；后端在线时显示「后端已连接 · SQLite」。
+- 首次连接后端时，若 SQLite 为空而浏览器已有数据，会自动把本地数据迁移写入 SQLite，不丢失已有演示数据。
+- 单端口运行（为第六阶段部署铺路）：执行 `npm run build` 生成 `dist/` 后，后端会同时托管前端静态资源并做 SPA 路由回退，直接访问 `http://127.0.0.1:8000/` 即可。
+
+```bash
 # 类型检查 + 生产构建
 npm run build
 
@@ -46,16 +68,33 @@ npm run build
 npm run lint
 ```
 
+## 后端接口（第三阶段）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /api/health` | 后端状态、SQLite 就绪状态、PDF/Word 解析支持状态、`llmConfigured`（第四阶段启用） |
+| `GET /api/workspace` | 一次汇总拉取全部模块数据 |
+| `GET /api/workspace/{section}` | 读取单个模块数据（profile / plan / planning / calendar / assistant / archives / projects） |
+| `PUT /api/workspace/{section}` | 整体保存单个模块数据（事务内整段替换，记录 `updated_at`） |
+| `POST /api/documents/extract` | 上传 `.pdf` / `.docx` / `.txt` / `.md`，返回提取后的纯文本、字符数、页数/段落数与文件类型（单文件 ≤ 10MB） |
+
+完整接口文档与在线调试：http://127.0.0.1:8000/docs
+
 ## 目录结构
 
 ```
 CompetiMind/
 ├── index.html                 # 页面入口与 SEO 信息
-├── vite.config.ts             # Vite + Tailwind 插件、@ 路径别名
+├── vite.config.ts             # Vite + Tailwind 插件、@ 路径别名、/api 开发代理
 ├── components.json            # shadcn/ui 组件配置
 ├── tsconfig*.json             # TypeScript 配置（严格模式）
 ├── public/favicon.svg         # 品牌图标
 ├── docs/DEVLOG.md             # 开发记录（设计协作记录素材）
+├── backend/                   # 第三阶段：FastAPI + SQLite 后端
+│   ├── main.py                # 接口定义、文档解析、生产静态托管与 SPA 回退
+│   ├── db.py                  # SQLite 建表与各模块读写（backend/data/competimind.db）
+│   ├── requirements.txt       # 后端依赖（纯 Python 轮子）
+│   └── .venv/                 # 虚拟环境（已加入 .gitignore，不提交）
 └── src/
     ├── main.tsx               # 应用挂载
     ├── App.tsx                # 路由表 + 滚动管理
@@ -109,11 +148,11 @@ CompetiMind/
 
 定位为「多智能体协作工作台」，而非普通 AI 聊天框。三个智能体共享同一份本地数据，并统一通过异步 `AgentProvider` 接口调用：
 
-- **文档解析 Agent**：粘贴通知文本或上传 `.txt` / `.md`（`.pdf` / `.docx` 将在第三阶段后端接入），也可一键加载 2 份脱敏虚构示例通知；分步执行轨迹 + 8 个字段的结构化解析报告，每项结果附原文摘录与段落序号，可在「原文溯源」中高亮定位；通知未提及的字段固定显示「原文未明确提及，请人工核实」。
-- **作品评估 Agent**：竞赛要求基准与作品说明书双栏对照，逐项输出合规诊断（符合 / 部分符合 / 缺失 + 完成度进度条），每条含原文依据与修改建议；可一键将缺失/待完善项生成修改任务加入备赛规划。页面标注「本检查为辅助核查工具，不代表官方评审结论」。
+- **文档解析 Agent**：粘贴通知文本或上传 `.pdf` / `.docx` / `.txt` / `.md`（`.pdf` / `.docx` 由第三阶段后端提取文本并提示页数/字数），也可一键加载 2 份脱敏虚构示例通知；分步执行轨迹 + 8 个字段的结构化解析报告，每项结果附原文摘录与段落序号，可在「原文溯源」中高亮定位；通知未提及的字段固定显示「原文未明确提及，请人工核实」。
+- **作品评估 Agent**：竞赛要求基准与作品说明书双栏对照（两侧均支持上传 `.pdf` / `.docx` / `.txt` / `.md`），逐项输出合规诊断（符合 / 部分符合 / 缺失 + 完成度进度条），每条含原文依据与修改建议；可一键将缺失/待完善项生成修改任务加入备赛规划。页面标注「本检查为辅助核查工具，不代表官方评审结论」。
 - **备赛顾问 Agent**：自动感知学生画像、备赛计划与已解析通知，提供 5 个快捷提问卡片与自由提问，返回结构化分点建议并标注参考依据。
 - **接口预留**：本阶段为可解释的本地规则解析引擎（`src/lib/agent.ts`），第四阶段接入真实大模型 API 时页面 UI 无需改动。
-- **持久化**：解析历史、检查记录、对话记录均保存到 localStorage，支持清空。
+- **持久化**：解析历史、检查记录、对话记录保存在本机浏览器，并在后端在线时自动同步到 SQLite，支持清空。
 
 ## 个人竞赛档案 + 竞赛项目管理（模块 2.4）
 
@@ -159,5 +198,10 @@ CompetiMind/
 | clsx、tailwind-merge | className 工具 | MIT |
 | shadcn/ui（组件结构与设计约定） | UI 原语参考 | MIT |
 | vite / @vitejs/plugin-react | 构建 | MIT |
+| fastapi / uvicorn | 后端框架与 ASGI 服务器 | MIT / BSD-3-Clause |
+| pydantic | 数据校验 | MIT |
+| python-multipart | 文件上传解析 | Apache-2.0 |
+| pypdf | PDF 文本提取 | BSD-3-Clause |
+| python-docx | Word 文本提取 | MIT |
 
 未直接复制任何第三方项目源码；后续如引入开源组件，需先核对许可证并记录在本文档。
