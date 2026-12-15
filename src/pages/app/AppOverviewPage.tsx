@@ -11,8 +11,14 @@ import {
 import { MODULES } from '@/data/modules'
 import { useAssistant } from '@/hooks/useAssistant'
 import { usePlanning } from '@/hooks/usePlanning'
+import { useStoredValue } from '@/hooks/useStoredValue'
 import { getTodayISO, addDays } from '@/lib/date'
-import type { FeaturedGroup } from '@/types'
+import { STORAGE_KEYS } from '@/lib/storage'
+import type {
+  CompetitionProject,
+  FeaturedGroup,
+  ProfileRecord,
+} from '@/types'
 
 const FEATURED_GROUPS: FeaturedGroup[] = [
   '数学建模',
@@ -26,6 +32,14 @@ const FEATURED_GROUPS: FeaturedGroup[] = [
 export default function AppOverviewPage() {
   const { plan, plans, nodes } = usePlanning()
   const { notices, checks } = useAssistant()
+  const records = useStoredValue<ProfileRecord[]>(
+    STORAGE_KEYS.profileRecords,
+    [],
+  )
+  const projects = useStoredValue<CompetitionProject[]>(
+    STORAGE_KEYS.projects,
+    [],
+  )
   const [today] = useState(() => getTodayISO())
 
   const groupCounts = useMemo(() => {
@@ -55,6 +69,18 @@ export default function AppOverviewPage() {
         (node) => !node.done && node.date >= today && node.date <= addDays(today, 30),
       ).length,
     [nodes, today],
+  )
+
+  /** 个人竞赛档案：已结项记录数 */
+  const finishedRecords = useMemo(
+    () => records.filter((record) => record.status === 'finished').length,
+    [records],
+  )
+
+  /** 竞赛项目管理：进行中（未结项）项目数 */
+  const activeProjects = useMemo(
+    () => projects.filter((project) => project.phase !== 'archived').length,
+    [projects],
   )
 
   const stats = [
@@ -111,6 +137,22 @@ export default function AppOverviewPage() {
         checks.length === 0
           ? '备赛助手 · 尚未检查'
           : `最近完成度 ${checks[0].summary.rate}%`,
+    },
+    {
+      label: '竞赛档案记录',
+      value: String(records.length),
+      hint:
+        records.length === 0
+          ? '个人竞赛档案 · 暂无记录'
+          : `已结项 ${finishedRecords} 条`,
+    },
+    {
+      label: '进行中项目',
+      value: String(activeProjects),
+      hint:
+        projects.length === 0
+          ? '竞赛项目管理 · 暂无项目'
+          : `共 ${projects.length} 个项目`,
     },
   ]
 
@@ -233,6 +275,46 @@ export default function AppOverviewPage() {
         </div>
         <p className="mt-3 text-xs leading-relaxed text-slate-500">
           解析结果、检查结论均可一键联动到备赛规划；本阶段为本地规则解析引擎，第四阶段接入大模型时页面无需改动。
+        </p>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900">
+            成长闭环 · 档案与项目
+          </h3>
+          <span className="text-xs text-slate-500">
+            选赛 → 规划 → 备赛 → 项目协作 → 成长档案
+          </span>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Link
+            to="/app/profile"
+            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
+          >
+            <p className="text-xs font-semibold text-slate-900">
+              个人竞赛档案
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              累计参赛记录 {records.length} 条，已结项 {finishedRecords} 条；
+              支持归档导入、脱敏示例与 Markdown 导出。
+            </p>
+          </Link>
+          <Link
+            to="/app/projects"
+            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
+          >
+            <p className="text-xs font-semibold text-slate-900">
+              竞赛项目管理
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              共 {projects.length} 个项目，进行中 {activeProjects} 个；
+              成员分工、任务看板、材料清单与阶段成果归档。
+            </p>
+          </Link>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">
+          档案与项目数据均保存在本机浏览器，成员一律使用代称，请勿填写真实师生信息。
         </p>
       </section>
 

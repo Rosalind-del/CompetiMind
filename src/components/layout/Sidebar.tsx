@@ -110,9 +110,11 @@ export function Sidebar({
       {!collapsed && (
         <div className="border-t border-slate-100 p-4">
           <div className="rounded-lg bg-slate-50 p-3">
-            <p className="text-xs font-medium text-slate-700">第二阶段进行中</p>
+            <p className="text-xs font-medium text-slate-700">
+              第二阶段已完成
+            </p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              竞赛推荐、竞赛规划、竞赛日历、备赛助手已实现；档案与项目管理按 2.4 顺序推进。
+              六大核心模块已全部实现，数据保存在本机浏览器；第三阶段接入后端与数据库。
             </p>
           </div>
         </div>

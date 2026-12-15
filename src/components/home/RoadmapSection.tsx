@@ -4,8 +4,11 @@ import { ROADMAP } from '@/config/site'
 import { cn } from '@/lib/cn'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 
-/** 开发路线图：六个阶段，当前阶段高亮 */
+/** 开发路线图：六个阶段，已完成与下一阶段高亮 */
 export function RoadmapSection() {
+  /** 第一个尚未完成的阶段视为「下一阶段」 */
+  const nextPhase = ROADMAP.find((item) => item.status !== '已完成')?.phase
+
   return (
     <section className="border-t border-slate-200/70 bg-slate-50 py-16 sm:py-20">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -17,7 +20,8 @@ export function RoadmapSection() {
 
         <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {ROADMAP.map((item) => {
-            const active = item.status === '进行中'
+            const done = item.status === '已完成'
+            const active = item.phase === nextPhase
             return (
               <li
                 key={item.phase}
@@ -40,12 +44,14 @@ export function RoadmapSection() {
                   <span
                     className={cn(
                       'rounded-full px-2.5 py-0.5 text-xs font-medium',
-                      active
-                        ? 'bg-brand-50 text-brand-700'
-                        : 'bg-slate-100 text-slate-500',
+                      done
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : active
+                          ? 'bg-brand-50 text-brand-700'
+                          : 'bg-slate-100 text-slate-500',
                     )}
                   >
-                    {item.status}
+                    {active ? '下一阶段' : item.status}
                   </span>
                 </div>
                 <h3 className="mt-3 text-base font-semibold text-slate-900">
@@ -73,7 +79,7 @@ export function CtaSection() {
             从一次清晰的选赛开始
           </h2>
           <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-white/85 sm:text-base">
-            现在可以浏览已核实的竞赛目录，并进入工作台了解六大模块的规划骨架。
+            现在可以浏览已核实的竞赛目录，并进入工作台体验已全部实现的六大核心模块。
           </p>
           <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
             <Link

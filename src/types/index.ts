@@ -379,3 +379,151 @@ export interface AdvisorMessage {
   createdAt: string
   generator?: 'rule' | 'llm'
 }
+
+/* ---------------- 模块 2.4：个人竞赛档案 ---------------- */
+
+/** 参赛记录状态 */
+export type RecordStatus = 'preparing' | 'submitted' | 'finished'
+
+/** 参赛记录来源 */
+export type RecordSource = 'manual' | 'plan' | 'project' | 'sample'
+
+/** 记录分类：目录分类 + 自定义赛事 */
+export type RecordCategory = CompetitionCategory | '其他/自定义'
+
+/**
+ * 个人参赛记录（一条 = 一次参赛成长经历）。
+ * 真实性约束：date、成果与结果备注均由用户自行填写，
+ * 平台不录入、不推测任何主办方官方时间与获奖结果。
+ */
+export interface ProfileRecord {
+  id: string
+  /** 关联的目录竞赛 id；自定义赛事为 null */
+  competitionId: string | null
+  competitionName: string
+  category: RecordCategory
+  /** 参赛项目名称 */
+  projectName: string
+  /** 担任角色 */
+  role: string
+  status: RecordStatus
+  /** 参赛时间 YYYY-MM-DD（用户填写，非官方时间） */
+  date: string
+  /** 个人负责内容 */
+  responsibility: string
+  /** 能力标签 */
+  abilityTags: string[]
+  /** 阶段成果 */
+  stageResult: string
+  /** 复盘总结 */
+  reflection: string
+  /** 结果备注（选填） */
+  resultNote?: string
+  source: RecordSource
+  /** 防重复归档键，如 plan:cm-5 / project:xxx / sample:1 */
+  sourceKey?: string
+  /** 是否为脱敏虚构示例数据 */
+  isSample: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+/* ---------------- 模块 2.4：竞赛项目管理 ---------------- */
+
+/** 项目当前阶段 */
+export type ProjectPhase =
+  | 'kickoff'
+  | 'design'
+  | 'build'
+  | 'polish'
+  | 'defense'
+  | 'archived'
+
+/** 项目任务状态（与看板三列一一对应） */
+export type ProjectTaskStatus = 'todo' | 'doing' | 'done'
+
+/** 项目任务来源 */
+export type ProjectTaskSource = 'user' | 'plan' | 'sample'
+
+/** 成员（仅记录代称与分工，不收集真实师生信息） */
+export interface ProjectMember {
+  id: string
+  /** 成员代称 */
+  alias: string
+  /** 角色 */
+  role: string
+  /** 主要职责 */
+  duties: string
+  /** 负责模块 */
+  module: string
+}
+
+/** 项目任务 */
+export interface ProjectTask {
+  id: string
+  title: string
+  detail: string
+  status: ProjectTaskStatus
+  /** 指派成员 id */
+  assigneeId: string | null
+  source: ProjectTaskSource
+  /** 关联的备赛规划任务 id（用于防重复同步） */
+  linkedPlanTaskId?: string
+  /** 建议截止日期 YYYY-MM-DD（来自规划建议日期或用户填写，非官方时间） */
+  dueDate?: string
+}
+
+/** 文档类型 */
+export type DocKind =
+  | 'requirement'
+  | 'tech'
+  | 'manual'
+  | 'demo'
+  | 'collab'
+  | 'other'
+
+/** 文档状态 */
+export type DocStatus = 'todo' | 'writing' | 'final'
+
+/** 文档与材料条目 */
+export interface ProjectDoc {
+  id: string
+  kind: DocKind
+  title: string
+  status: DocStatus
+  /** 链接（选填） */
+  link: string
+  /** 备注 */
+  note: string
+}
+
+/** 阶段成果（里程碑） */
+export interface ProjectMilestone {
+  id: string
+  title: string
+  /** YYYY-MM-DD（用户填写） */
+  date: string
+  /** 里程碑成果 */
+  result: string
+  /** 复盘要点 */
+  reflection: string
+}
+
+/** 竞赛项目 */
+export interface CompetitionProject {
+  id: string
+  name: string
+  /** 关联的目录竞赛 id；未关联为 null */
+  competitionId: string | null
+  competitionName: string
+  summary: string
+  phase: ProjectPhase
+  members: ProjectMember[]
+  tasks: ProjectTask[]
+  docs: ProjectDoc[]
+  milestones: ProjectMilestone[]
+  /** 是否为脱敏虚构示例项目 */
+  isSample: boolean
+  createdAt: string
+  updatedAt: string
+}

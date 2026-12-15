@@ -90,6 +90,7 @@ export const MODULES: ModuleMeta[] = [
     ],
     value: '把零散经历沉淀为可展示的成长证据。',
     stage: '第二阶段',
+    ready: true,
     icon: Trophy,
   },
   {
@@ -127,6 +128,7 @@ export const MODULES: ModuleMeta[] = [
     ],
     value: '让团队协作与阶段产出清晰可控。',
     stage: '第二阶段',
+    ready: true,
     icon: FolderKanban,
   },
 ]
