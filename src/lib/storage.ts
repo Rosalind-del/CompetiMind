@@ -10,6 +10,12 @@ export const STORAGE_KEYS = {
   plans: 'competimind:plans:v1',
   /** 模块 2.2：竞赛日历节点 */
   calendar: 'competimind:calendar:v1',
+  /** 模块 2.3：已解析的竞赛通知（解析历史） */
+  assistantNotices: 'competimind:assistant:notices:v1',
+  /** 模块 2.3：作品合规检查记录 */
+  assistantChecks: 'competimind:assistant:checks:v1',
+  /** 模块 2.3：备赛顾问对话记录 */
+  assistantChat: 'competimind:assistant:chat:v1',
 } as const
 
 export function readStorage<T>(key: string, fallback: T): T {

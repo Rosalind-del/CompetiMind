@@ -4,6 +4,7 @@ import { AppLayout } from '@/components/layout/AppLayout'
 import { PublicLayout } from '@/components/layout/PublicLayout'
 import { MODULES } from '@/data/modules'
 import AppOverviewPage from '@/pages/app/AppOverviewPage'
+import AssistantPage from '@/pages/app/AssistantPage'
 import CalendarPage from '@/pages/app/CalendarPage'
 import ModulePage from '@/pages/app/ModulePage'
 import PlanningPage from '@/pages/app/PlanningPage'
@@ -51,7 +52,11 @@ export default function App() {
           {/* 模块 2.2：AI 竞赛规划 + 竞赛日历已实现 */}
           <Route path="planning" element={<PlanningPage />} />
           <Route path="calendar" element={<CalendarPage />} />
-          {MODULES.filter((m) => !['recommend', 'planning', 'calendar'].includes(m.id)).map((m) => (
+          {/* 模块 2.3：AI 备赛助手（多智能体协作工作台）已实现 */}
+          <Route path="assistant" element={<AssistantPage />} />
+          {MODULES.filter(
+            (m) => !['recommend', 'planning', 'calendar', 'assistant'].includes(m.id),
+          ).map((m) => (
             <Route
               key={m.id}
               path={m.id}

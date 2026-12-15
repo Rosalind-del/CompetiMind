@@ -22,6 +22,7 @@ const SOURCE_LABELS: Record<PlanTask['source'], string> = {
   rule: '规则生成',
   user: '手动新增',
   sample: '脱敏示例',
+  assistant: '备赛助手导入',
 }
 
 interface StageTaskBoardProps {

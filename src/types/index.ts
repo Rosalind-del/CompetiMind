@@ -156,8 +156,8 @@ export type PlanStageKey = 'prep' | 'core' | 'polish' | 'defense'
 /** 用户自评的当前基础 */
 export type FoundationLevel = 'zero' | 'basic' | 'experienced'
 
-/** 任务来源：规则引擎生成 / 用户手动新增 / 脱敏示例 */
-export type PlanTaskSource = 'rule' | 'user' | 'sample'
+/** 任务来源：规则引擎生成 / 用户手动新增 / 脱敏示例 / AI 备赛助手导入 */
+export type PlanTaskSource = 'rule' | 'user' | 'sample' | 'assistant'
 
 /**
  * 规划任务。
@@ -250,4 +250,132 @@ export interface ModuleInfo {
 export interface FaqItem {
   question: string
   answer: string
+}
+
+/* ---------------- 模块 2.3：AI 备赛助手 ---------------- */
+
+/** 三个协作智能体 */
+export type AgentId = 'parser' | 'reviewer' | 'advisor'
+
+/** 智能体执行轨迹中的单步 */
+export interface AgentStep {
+  key: string
+  label: string
+  /** 该步做了什么 / 得到了什么 */
+  detail: string
+}
+
+/** 解析字段键 */
+export type NoticeFieldKey =
+  | 'name'
+  | 'theme'
+  | 'audience'
+  | 'deadline'
+  | 'workForm'
+  | 'materials'
+  | 'review'
+  | 'notes'
+
+/** 原文溯源：摘录片段 + 所在段落序号（从 1 开始） */
+export interface NoticeEvidence {
+  /** 段落序号（从 1 开始） */
+  paragraph: number
+  /** 原文摘录 */
+  quote: string
+}
+
+/** 单个字段的解析结果 */
+export interface NoticeField {
+  key: NoticeFieldKey
+  label: string
+  /** 提取到的条目；未提及时为空数组 */
+  items: string[]
+  /** 原文是否明确提及 */
+  found: boolean
+  /** 原文溯源（仅 found 时有值） */
+  evidence: NoticeEvidence[]
+  /** 未提及时的固定提示 */
+  missingHint: string
+}
+
+/** 竞赛通知解析结果 */
+export interface ParsedNotice {
+  id: string
+  /** 比赛名称（未提及时为「未识别比赛名称」） */
+  title: string
+  /** 原始文本 */
+  sourceText: string
+  /** 按行切分的段落（用于原文定位与高亮） */
+  paragraphs: string[]
+  fields: NoticeField[]
+  createdAt: string
+  /** 是否为内置脱敏虚构示例 */
+  isSample: boolean
+  /** 生成方式：rule = 本地规则解析引擎；llm = 第四阶段接入的大模型 */
+  generator: 'rule' | 'llm'
+}
+
+/** 合规检查状态 */
+export type ComplianceStatus = 'pass' | 'partial' | 'missing'
+
+/** 单条合规检查项 */
+export interface ComplianceItem {
+  id: string
+  /** 检查维度 */
+  dimension: string
+  status: ComplianceStatus
+  /** 竞赛原文要求（来自通知解析结果） */
+  requirement: string
+  /** 对应的通知原文依据 */
+  basis: NoticeEvidence[]
+  /** 作品说明书中命中的片段（用于解释判定） */
+  matched: string[]
+  /** 修改建议 */
+  suggestion: string
+}
+
+/** 合规检查汇总 */
+export interface ComplianceSummary {
+  pass: number
+  partial: number
+  missing: number
+  total: number
+  /** 完成度 0–100（符合计 1、部分符合计 0.5） */
+  rate: number
+}
+
+/** 作品合规检查报告 */
+export interface ComplianceReport {
+  id: string
+  noticeId: string
+  noticeTitle: string
+  /** 作品说明书标题 */
+  workTitle: string
+  workText: string
+  items: ComplianceItem[]
+  /** 因通知未提及而未纳入检查的维度 */
+  skipped: string[]
+  summary: ComplianceSummary
+  createdAt: string
+  isSample: boolean
+  generator: 'rule' | 'llm'
+}
+
+/** 顾问回答中的分点建议 */
+export interface AdvisorSection {
+  title: string
+  points: string[]
+}
+
+/** 顾问对话消息 */
+export interface AdvisorMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  /** 结构化分点建议（仅 assistant） */
+  sections?: AdvisorSection[]
+  /** 参考依据标注（仅 assistant） */
+  basis?: string[]
+  createdAt: string
+  generator?: 'rule' | 'llm'
 }

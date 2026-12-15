@@ -108,6 +108,7 @@ export const MODULES: ModuleMeta[] = [
     ],
     value: '把经验型备赛变成有方法可依。',
     stage: '第二阶段',
+    ready: true,
     icon: Bot,
   },
   {

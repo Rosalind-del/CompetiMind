@@ -1,0 +1,332 @@
+import {
+  Bot,
+  BookOpen,
+  CalendarCheck,
+  FileText,
+  Send,
+  Trash2,
+  UserRound,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { getCompetitionById } from '@/data/competitions'
+import { getAgentProvider } from '@/lib/agent'
+import { QUICK_QUESTIONS, type AdvisorContext } from '@/lib/advisor'
+import { formatFullDate } from '@/lib/date'
+import { cn } from '@/lib/cn'
+import type { AdvisorMessage, CompetitionPlan, ParsedNotice, StudentProfile } from '@/types'
+
+interface AdvisorPanelProps {
+  profile: StudentProfile
+  plans: CompetitionPlan[]
+  notices: ParsedNotice[]
+  messages: AdvisorMessage[]
+  today: string
+  onAppendMessages: (items: AdvisorMessage[]) => void
+  onClearMessages: () => void
+}
+
+function createMessageId(): string {
+  return `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+/** 智能体 3：备赛顾问 Agent —— 上下文问答与资料整理 */
+export function AdvisorPanel({
+  profile,
+  plans,
+  notices,
+  messages,
+  today,
+  onAppendMessages,
+  onClearMessages,
+}: AdvisorPanelProps) {
+  const [input, setInput] = useState('')
+  const [running, setRunning] = useState(false)
+
+  const context = useMemo<AdvisorContext>(
+    () => ({ profile, plans, notices, today }),
+    [profile, plans, notices, today],
+  )
+
+  const hasProfile =
+    profile.majorName.trim().length > 0 ||
+    profile.skills.length > 0 ||
+    profile.interests.length > 0
+
+  const latestNotice = notices[0] ?? null
+
+  const handleAsk = async (question: string) => {
+    const trimmed = question.trim()
+    if (trimmed.length === 0 || running) return
+    setRunning(true)
+    const userMessage: AdvisorMessage = {
+      id: createMessageId(),
+      role: 'user',
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+    }
+    try {
+      const provider = getAgentProvider()
+      const answer = await provider.askAdvisor({ question: trimmed, context })
+      const reply: AdvisorMessage = {
+        id: createMessageId(),
+        role: 'assistant',
+        content: '已基于你的画像、备赛计划与已解析通知生成建议：',
+        sections: answer.sections,
+        basis: answer.basis,
+        createdAt: new Date().toISOString(),
+        generator: provider.id,
+      }
+      onAppendMessages([userMessage, reply])
+      setInput('')
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* 上下文感知 */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-base font-semibold text-slate-900">
+            当前上下文
+          </h3>
+          <Badge variant="neutral">智能体 3 · 备赛顾问</Badge>
+          <Badge variant="outline">规则生成 · 第四阶段切换大模型</Badge>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-slate-500">
+          顾问会自动读取以下本机数据生成建议，不上传服务器；本阶段基于画像 / 计划 / 规则库生成，第四阶段无缝切换真实大模型。
+        </p>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <ContextCard
+            icon={<UserRound className="h-4 w-4" />}
+            label="学生画像"
+            ready={hasProfile}
+            summary={
+              hasProfile
+                ? `${profile.majorName || profile.major} · ${profile.grade} · 每周 ${profile.weeklyHours} 小时`
+                : '尚未填写'
+            }
+            action={{ to: '/app/recommend', text: '去填写' }}
+          />
+          <ContextCard
+            icon={<CalendarCheck className="h-4 w-4" />}
+            label="我的备赛计划"
+            ready={plans.length > 0}
+            summary={
+              plans.length > 0
+                ? `${plans.length} 项竞赛 · ${plans
+                    .map((plan) => getCompetitionById(plan.competitionId)?.name ?? '未命名')
+                    .slice(0, 2)
+                    .join('、')}${plans.length > 2 ? ' 等' : ''}`
+                : '尚未生成规划'
+            }
+            action={{ to: '/app/planning', text: '去生成' }}
+          />
+          <ContextCard
+            icon={<FileText className="h-4 w-4" />}
+            label="当前已解析通知"
+            ready={Boolean(latestNotice)}
+            summary={
+              latestNotice
+                ? `${latestNotice.title}${latestNotice.isSample ? '（虚构示例）' : ''}`
+                : '尚未解析通知'
+            }
+          />
+        </div>
+      </section>
+
+      {/* 快捷提问 */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <h3 className="text-base font-semibold text-slate-900">快捷提问</h3>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          点击卡片即可提问，也可以在下方自由输入问题。
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {QUICK_QUESTIONS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={running}
+              onClick={() => void handleAsk(item.question)}
+              className="group rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-sm disabled:opacity-50"
+            >
+              <p className="text-sm font-semibold text-slate-900 group-hover:text-brand-700">
+                {item.label}
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                {item.hint}
+              </p>
+            </button>
+          ))}
+        </div>
+
+        {/* 自由输入 */}
+        <form
+          className="mt-4 flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void handleAsk(input)
+          }}
+        >
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="输入你的问题，例如：现在该先做哪一步？"
+            aria-label="向备赛顾问提问"
+            className="h-10 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-500"
+          />
+          <Button type="submit" disabled={running || input.trim().length === 0}>
+            <Send className="h-4 w-4" />
+            {running ? '生成中…' : '提问'}
+          </Button>
+        </form>
+      </section>
+
+      {/* 对话记录 */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-semibold text-slate-900">对话记录</h3>
+          {messages.length > 0 && (
+            <Button type="button" variant="ghost" size="sm" onClick={onClearMessages}>
+              <Trash2 className="h-3.5 w-3.5" />
+              清空对话
+            </Button>
+          )}
+        </div>
+
+        {messages.length === 0 ? (
+          <div className="mt-4 rounded-xl border border-dashed border-slate-300 p-6 text-center">
+            <Bot className="mx-auto h-6 w-6 text-slate-400" />
+            <p className="mt-2 text-sm font-medium text-slate-700">
+              还没有对话记录
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              点击上方快捷提问卡片，或输入你的问题。对话记录保存在本机浏览器。
+            </p>
+          </div>
+        ) : (
+          <ul className="mt-4 space-y-4">
+            {messages.map((message) => (
+              <li key={message.id}>
+                {message.role === 'user' ? (
+                  <div className="flex justify-end">
+                    <div className="max-w-[85%] rounded-2xl bg-brand-50 px-3.5 py-2.5">
+                      <p className="text-sm leading-relaxed break-words text-brand-900">
+                        {message.content}
+                      </p>
+                      <p className="mt-1 text-[11px] text-brand-600">
+                        {formatFullDate(message.createdAt.slice(0, 10))}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="bg-brand-gradient grid h-6 w-6 place-items-center rounded-lg text-white">
+                        <Bot className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="text-xs font-semibold text-slate-900">
+                        备赛顾问
+                      </span>
+                      <Badge variant="outline">
+                        {message.generator === 'llm' ? '大模型' : '规则生成'}
+                      </Badge>
+                    </div>
+
+                    <p className="mt-2 text-sm leading-relaxed text-slate-700">
+                      {message.content}
+                    </p>
+
+                    {message.sections?.map((section) => (
+                      <div key={section.title} className="mt-3">
+                        <h4 className="text-sm font-semibold text-slate-900">
+                          {section.title}
+                        </h4>
+                        <ul className="mt-1.5 space-y-1.5">
+                          {section.points.map((point, index) => (
+                            <li
+                              key={index}
+                              className="flex items-start gap-2 text-xs leading-relaxed break-words text-slate-700"
+                            >
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500" />
+                              <span>{point}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+
+                    {message.basis && message.basis.length > 0 && (
+                      <div className="mt-3 rounded-xl border border-slate-200 bg-white p-2.5">
+                        <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                          <BookOpen className="h-3 w-3 text-brand-600" />
+                          参考依据
+                        </p>
+                        <ul className="mt-1 space-y-0.5">
+                          {message.basis.map((item) => (
+                            <li
+                              key={item}
+                              className="text-[11px] leading-relaxed text-slate-500"
+                            >
+                              {item}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
+interface ContextCardProps {
+  icon: React.ReactNode
+  label: string
+  ready: boolean
+  summary: string
+  action?: { to: string; text: string }
+}
+
+function ContextCard({ icon, label, ready, summary, action }: ContextCardProps) {
+  return (
+    <div
+      className={cn(
+        'rounded-xl border p-3.5',
+        ready ? 'border-slate-200 bg-white' : 'border-dashed border-slate-300 bg-slate-50/70',
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+          <span className="text-brand-600">{icon}</span>
+          {label}
+        </span>
+        <Badge variant={ready ? 'success' : 'neutral'}>
+          {ready ? '已读取' : '未就绪'}
+        </Badge>
+      </div>
+      <p className="mt-2 text-xs leading-relaxed break-words text-slate-600">
+        {summary}
+      </p>
+      {!ready && action && (
+        <Link
+          to={action.to}
+          className="mt-2 inline-block text-[11px] font-semibold text-brand-600 hover:text-brand-700"
+        >
+          {action.text} →
+        </Link>
+      )}
+    </div>
+  )
+}

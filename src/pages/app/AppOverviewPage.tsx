@@ -9,6 +9,7 @@ import {
   COMPETITION_SOURCE,
 } from '@/data/competitions'
 import { MODULES } from '@/data/modules'
+import { useAssistant } from '@/hooks/useAssistant'
 import { usePlanning } from '@/hooks/usePlanning'
 import { getTodayISO, addDays } from '@/lib/date'
 import type { FeaturedGroup } from '@/types'
@@ -24,6 +25,7 @@ const FEATURED_GROUPS: FeaturedGroup[] = [
 /** 工作台概览：目录统计 + 实时备赛进度 + 六大模块入口 + 重点赛事分布 */
 export default function AppOverviewPage() {
   const { plan, plans, nodes } = usePlanning()
+  const { notices, checks } = useAssistant()
   const [today] = useState(() => getTodayISO())
 
   const groupCounts = useMemo(() => {
@@ -97,6 +99,19 @@ export default function AppOverviewPage() {
       value: String(upcomingNodes),
       hint: '未来 30 天内未完成',
     },
+    {
+      label: '已解析通知',
+      value: String(notices.length),
+      hint: notices.length === 0 ? '备赛助手 · 尚未解析' : `最近：${notices[0].title}`,
+    },
+    {
+      label: '合规检查记录',
+      value: String(checks.length),
+      hint:
+        checks.length === 0
+          ? '备赛助手 · 尚未检查'
+          : `最近完成度 ${checks[0].summary.rate}%`,
+    },
   ]
 
   return (
@@ -167,6 +182,58 @@ export default function AppOverviewPage() {
             )
           })}
         </ul>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900">
+            AI 备赛助手 · 多智能体协作
+          </h3>
+          <Link
+            to="/app/assistant"
+            className="text-xs font-semibold text-brand-600 hover:text-brand-700"
+          >
+            进入工作台 →
+          </Link>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <Link
+            to="/app/assistant"
+            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
+          >
+            <p className="text-xs font-semibold text-slate-900">
+              1. 文档解析 Agent
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              竞赛通知智能解析，已解析 {notices.length} 份
+            </p>
+          </Link>
+          <Link
+            to="/app/assistant"
+            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
+          >
+            <p className="text-xs font-semibold text-slate-900">
+              2. 作品评估 Agent
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              作品合规性检查，已检查 {checks.length} 次
+            </p>
+          </Link>
+          <Link
+            to="/app/assistant"
+            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
+          >
+            <p className="text-xs font-semibold text-slate-900">
+              3. 备赛顾问 Agent
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              上下文问答与资料整理
+            </p>
+          </Link>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">
+          解析结果、检查结论均可一键联动到备赛规划；本阶段为本地规则解析引擎，第四阶段接入大模型时页面无需改动。
+        </p>
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
