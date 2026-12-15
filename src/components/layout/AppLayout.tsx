@@ -18,12 +18,12 @@ export function AppLayout() {
 
   return (
     <div className="flex min-h-screen bg-slate-50">
-      {/* 桌面端固定侧边栏 */}
+      {/* 桌面端固定侧边栏：粘性定位，主内容区滚动时导航始终可见，菜单区独立滚动 */}
       <Sidebar
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((v) => !v)}
         className={cn(
-          'hidden shrink-0 transition-[width] duration-200 lg:flex',
+          'hidden shrink-0 transition-[width] duration-200 lg:sticky lg:top-0 lg:flex lg:h-screen',
           collapsed ? 'w-20' : 'w-64',
         )}
       />

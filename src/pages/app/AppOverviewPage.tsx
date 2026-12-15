@@ -1,5 +1,5 @@
 import { ArrowRight, ShieldCheck } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { SITE } from '@/config/site'
@@ -9,7 +9,8 @@ import {
   COMPETITION_SOURCE,
 } from '@/data/competitions'
 import { MODULES } from '@/data/modules'
-import { usePlan } from '@/hooks/usePlan'
+import { usePlanning } from '@/hooks/usePlanning'
+import { getTodayISO, addDays } from '@/lib/date'
 import type { FeaturedGroup } from '@/types'
 
 const FEATURED_GROUPS: FeaturedGroup[] = [
@@ -20,9 +21,10 @@ const FEATURED_GROUPS: FeaturedGroup[] = [
   '综合学科',
 ]
 
-/** 工作台概览：目录统计 + 六大模块入口 + 重点赛事分布 */
+/** 工作台概览：目录统计 + 实时备赛进度 + 六大模块入口 + 重点赛事分布 */
 export default function AppOverviewPage() {
-  const plan = usePlan()
+  const { plan, plans, nodes } = usePlanning()
+  const [today] = useState(() => getTodayISO())
 
   const groupCounts = useMemo(() => {
     const counts = new Map<FeaturedGroup, number>()
@@ -32,6 +34,26 @@ export default function AppOverviewPage() {
     }
     return counts
   }, [])
+
+  /** 规划任务完成进度（跨所有已生成规划） */
+  const taskProgress = useMemo(() => {
+    const all = Object.values(plans).flatMap((item) => item.tasks)
+    const done = all.filter((task) => task.status === 'done').length
+    return {
+      total: all.length,
+      done,
+      rate: all.length === 0 ? 0 : Math.round((done / all.length) * 100),
+    }
+  }, [plans])
+
+  /** 近期（未来 30 天内）未完成的日历节点 */
+  const upcomingNodes = useMemo(
+    () =>
+      nodes.filter(
+        (node) => !node.done && node.date >= today && node.date <= addDays(today, 30),
+      ).length,
+    [nodes, today],
+  )
 
   const stats = [
     {
@@ -59,6 +81,22 @@ export default function AppOverviewPage() {
       value: String(plan.count),
       hint: '本机保存',
     },
+    {
+      label: '规划任务进度',
+      value:
+        taskProgress.total === 0
+          ? '—'
+          : `${taskProgress.done}/${taskProgress.total}`,
+      hint:
+        taskProgress.total === 0
+          ? '尚未生成规划'
+          : `完成率 ${taskProgress.rate}%`,
+    },
+    {
+      label: '近期日历节点',
+      value: String(upcomingNodes),
+      hint: '未来 30 天内未完成',
+    },
   ]
 
   return (
@@ -74,7 +112,7 @@ export default function AppOverviewPage() {
           {SITE.slogan}
         </p>
 
-        <dl className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <dl className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map((item) => (
             <div
               key={item.label}
@@ -94,7 +132,7 @@ export default function AppOverviewPage() {
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-900">核心模块</h3>
           <span className="text-xs text-slate-500">
-            已实现 1 / {MODULES.length}
+            已实现 {MODULES.filter((m) => m.ready).length} / {MODULES.length}
           </span>
         </div>
         <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

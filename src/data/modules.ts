@@ -53,6 +53,7 @@ export const MODULES: ModuleMeta[] = [
     ],
     value: '让备赛有节奏，不再临时抱佛脚。',
     stage: '第二阶段',
+    ready: true,
     icon: Sparkles,
   },
   {
@@ -70,6 +71,7 @@ export const MODULES: ModuleMeta[] = [
     ],
     value: '把关键节点变成可预期的提醒。',
     stage: '第二阶段',
+    ready: true,
     icon: CalendarDays,
   },
   {

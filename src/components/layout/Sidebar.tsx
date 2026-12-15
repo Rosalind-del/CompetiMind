@@ -112,7 +112,7 @@ export function Sidebar({
           <div className="rounded-lg bg-slate-50 p-3">
             <p className="text-xs font-medium text-slate-700">第二阶段进行中</p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              智能竞赛推荐已实现；其余模块仍为规划骨架，按 2.2–2.4 顺序推进。
+              竞赛推荐、竞赛规划、竞赛日历已实现；档案、备赛助手、项目管理按 2.3–2.4 顺序推进。
             </p>
           </div>
         </div>

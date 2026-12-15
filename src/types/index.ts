@@ -145,6 +145,89 @@ export interface PlanItem {
   addedAt: string
 }
 
+/* ---------------- 模块 2.2：AI 竞赛规划 ---------------- */
+
+/** 规划任务状态 */
+export type PlanTaskStatus = 'todo' | 'doing' | 'done'
+
+/** 备赛阶段（四阶段） */
+export type PlanStageKey = 'prep' | 'core' | 'polish' | 'defense'
+
+/** 用户自评的当前基础 */
+export type FoundationLevel = 'zero' | 'basic' | 'experienced'
+
+/** 任务来源：规则引擎生成 / 用户手动新增 / 脱敏示例 */
+export type PlanTaskSource = 'rule' | 'user' | 'sample'
+
+/**
+ * 规划任务。
+ * 真实性约束：dueDate 为平台依据用户自定义目标日期推算的建议截止日期，
+ * 不是主办方官方报名或比赛时间。
+ */
+export interface PlanTask {
+  id: string
+  stage: PlanStageKey
+  title: string
+  detail: string
+  /** 建议截止日期 YYYY-MM-DD（平台规则估算，非官方时间） */
+  dueDate: string
+  status: PlanTaskStatus
+  source: PlanTaskSource
+}
+
+/** 阶段元信息 */
+export interface PlanStageMeta {
+  key: PlanStageKey
+  name: string
+  summary: string
+  /** 该阶段占总周期的比例 */
+  weight: number
+}
+
+/** 单个竞赛的备赛规划 */
+export interface CompetitionPlan {
+  competitionId: string
+  /** 用户自定义目标完成日期（非官方时间） */
+  targetDate: string
+  weeklyHours: number
+  level: FoundationLevel
+  tasks: PlanTask[]
+  createdAt: string
+  updatedAt: string
+  /** 是否为脱敏虚构示例数据 */
+  isSample: boolean
+  /** 生成方式：rule = 规则引擎；llm = 第四阶段接入的大模型 */
+  generator: 'rule' | 'llm'
+}
+
+/* ---------------- 模块 2.2：竞赛日历 ---------------- */
+
+/** 日历节点类型 */
+export type CalendarNodeType = 'signup' | 'submit' | 'task' | 'mock'
+
+/** 节点来源 */
+export type CalendarNodeSource = 'plan' | 'user' | 'sample'
+
+/**
+ * 日历节点。
+ * 真实性约束：date 由用户自定义或由规划任务建议日期同步而来，
+ * 平台不录入、不推测任何官方报名或比赛时间。
+ */
+export interface CalendarNode {
+  id: string
+  competitionId: string | null
+  competitionName: string
+  title: string
+  /** YYYY-MM-DD */
+  date: string
+  type: CalendarNodeType
+  source: CalendarNodeSource
+  done: boolean
+  /** 关联的规划任务 id（用于与规划页双向同步） */
+  linkedTaskId?: string
+  note?: string
+}
+
 /** 平台六大功能模块 */
 export interface ModuleInfo {
   id: string

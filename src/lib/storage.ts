@@ -6,6 +6,10 @@
 export const STORAGE_KEYS = {
   profile: 'competimind:profile:v1',
   plan: 'competimind:plan:v1',
+  /** 模块 2.2：各竞赛的分阶段备赛规划 */
+  plans: 'competimind:plans:v1',
+  /** 模块 2.2：竞赛日历节点 */
+  calendar: 'competimind:calendar:v1',
 } as const
 
 export function readStorage<T>(key: string, fallback: T): T {
