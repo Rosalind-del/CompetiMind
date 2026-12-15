@@ -113,10 +113,10 @@ export function Sidebar({
           <BackendStatusBadge />
           <div className="rounded-lg bg-slate-50 p-3">
             <p className="text-xs font-medium text-slate-700">
-              第四阶段已完成
+              多智能体双引擎
             </p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              多智能体大模型已接入：配置 backend/.env 后智能体走真实大模型，未配置或失败时自动降级规则引擎。
+              支持 DeepSeek 大模型与本地规则引擎，未配置密钥或请求失败时自动保底，演示不中断。
             </p>
           </div>
         </div>

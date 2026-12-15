@@ -17,7 +17,7 @@ export function ModuleTabs() {
         <SectionHeading
           eyebrow="Core Modules"
           title="六大核心模块，覆盖竞赛全生命周期"
-          description="从选赛、规划、备赛到成果沉淀，每个模块解决一个明确的痛点。点击左侧模块查看规划能力。"
+          description="从选赛、规划、备赛到成果沉淀，每个模块解决一个明确的痛点。点击左侧模块查看核心能力。"
         />
 
         <div className="mt-12 grid gap-6 lg:grid-cols-12">
@@ -108,7 +108,7 @@ export function ModuleTabs() {
 
               <div className="mt-6">
                 <p className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
-                  规划能力
+                  核心能力
                 </p>
                 <ul className="mt-3 grid gap-3 sm:grid-cols-2">
                   {active.features.map((f) => (

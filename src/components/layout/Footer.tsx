@@ -50,7 +50,7 @@ export function Footer() {
 
         <div className="mt-10 flex flex-col gap-2 border-t border-slate-100 pt-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
           <p>© {CURRENT_YEAR} {SITE.name} {SITE.nameEn} · 大学生竞赛全生命周期 AI 智能体平台</p>
-          <p>第一阶段交付：基础架构 + 设计系统 + 首页</p>
+          <p>v1.0 正式版 · 多智能体全流程 + SQLite 持久化与防幻觉校验</p>
         </div>
       </div>
     </footer>

@@ -1,7 +1,16 @@
-import { ArrowRight, ShieldCheck } from 'lucide-react'
+import {
+  ArrowRight,
+  CircleAlert,
+  CircleCheck,
+  Loader2,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { SITE } from '@/config/site'
 import {
   CATALOG_STATS,
@@ -13,6 +22,12 @@ import { useAssistant } from '@/hooks/useAssistant'
 import { usePlanning } from '@/hooks/usePlanning'
 import { useStoredValue } from '@/hooks/useStoredValue'
 import { getTodayISO, addDays } from '@/lib/date'
+import {
+  clearWorkspaceData,
+  DEMO_DATA_NOTE,
+  loadFullDemoData,
+  type DemoLoadResult,
+} from '@/lib/demoData'
 import { STORAGE_KEYS } from '@/lib/storage'
 import type {
   CompetitionProject,
@@ -28,8 +43,16 @@ const FEATURED_GROUPS: FeaturedGroup[] = [
   '综合学科',
 ]
 
-/** 工作台概览：目录统计 + 实时备赛进度 + 六大模块入口 + 重点赛事分布 */
-export default function AppOverviewPage() {
+interface Feedback {
+  type: 'success' | 'error'
+  text: string
+}
+
+/**
+ * 统计与模块区：依赖 localStorage / SQLite 中的工作台数据。
+ * 演示数据加载或清空后，由外层通过 key 重新挂载以读取最新数据。
+ */
+function OverviewContent() {
   const { plan, plans, nodes } = usePlanning()
   const { notices, checks } = useAssistant()
   const records = useStoredValue<ProfileRecord[]>(
@@ -107,7 +130,7 @@ export default function AppOverviewPage() {
     {
       label: '我的备赛计划',
       value: String(plan.count),
-      hint: '本机保存',
+      hint: 'SQLite 持久化 · 本地保底',
     },
     {
       label: '规划任务进度',
@@ -157,19 +180,10 @@ export default function AppOverviewPage() {
   ]
 
   return (
-    <div className="space-y-8">
+    <>
       <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-        <p className="text-xs font-semibold tracking-widest text-brand-600 uppercase">
-          {SITE.nameEn} Workspace
-        </p>
-        <h2 className="mt-2 text-xl font-bold text-slate-900 sm:text-2xl">
-          欢迎来到{SITE.name}工作台
-        </h2>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-          {SITE.slogan}
-        </p>
-
-        <dl className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <h3 className="text-sm font-semibold text-slate-900">工作台数据概览</h3>
+        <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map((item) => (
             <div
               key={item.label}
@@ -274,7 +288,7 @@ export default function AppOverviewPage() {
           </Link>
         </div>
         <p className="mt-3 text-xs leading-relaxed text-slate-500">
-          解析结果、检查结论均可一键联动到备赛规划；本阶段为本地规则解析引擎，第四阶段接入大模型时页面无需改动。
+          三个智能体共享同一份工作台数据：已配置密钥时走 DeepSeek 大模型，未配置或请求失败时自动降级本地规则引擎；解析结果、检查结论均可一键联动到备赛规划。
         </p>
       </section>
 
@@ -314,7 +328,7 @@ export default function AppOverviewPage() {
           </Link>
         </div>
         <p className="mt-3 text-xs leading-relaxed text-slate-500">
-          档案与项目数据均保存在本机浏览器，成员一律使用代称，请勿填写真实师生信息。
+          档案与项目数据持久化到后端 SQLite，后端未启动时自动本地保底；成员一律使用代称，请勿填写真实师生信息。
         </p>
       </section>
 
@@ -360,6 +374,118 @@ export default function AppOverviewPage() {
           </li>
         </ul>
       </section>
+    </>
+  )
+}
+
+/** 工作台概览：欢迎卡片（含演示数据入口）+ 统计 + 六大模块入口 + 重点赛事分布 */
+export default function AppOverviewPage() {
+  const [reloadKey, setReloadKey] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const [feedback, setFeedback] = useState<Feedback | null>(null)
+
+  const handleLoadDemo = async () => {
+    if (loading) return
+    setLoading(true)
+    setConfirmClear(false)
+    try {
+      const result: DemoLoadResult = await loadFullDemoData()
+      setReloadKey((key) => key + 1)
+      setFeedback({
+        type: 'success',
+        text: `已加载全套脱敏演示数据：${result.competitions} 项竞赛规划共 ${result.planTasks} 条任务、${result.calendarNodes} 个日历节点、${result.notices} 份通知解析、${result.checks} 份合规检查报告、${result.messages} 条顾问问答、${result.records} 条档案记录、${result.projects} 个示例项目（已写入持久化存储）。`,
+      })
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text: `演示数据加载失败：${error instanceof Error ? error.message : '未知错误'}`,
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleClear = () => {
+    if (!confirmClear) {
+      setConfirmClear(true)
+      setFeedback(null)
+      return
+    }
+    clearWorkspaceData()
+    setConfirmClear(false)
+    setReloadKey((key) => key + 1)
+    setFeedback({
+      type: 'success',
+      text: '已清空工作台数据，可重新录入或再次一键加载演示数据。',
+    })
+  }
+
+  return (
+    <div className="space-y-8">
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+        <p className="text-xs font-semibold tracking-widest text-brand-600 uppercase">
+          {SITE.nameEn} Workspace
+        </p>
+        <h2 className="mt-2 text-xl font-bold text-slate-900 sm:text-2xl">
+          欢迎来到{SITE.name}工作台
+        </h2>
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
+          {SITE.slogan}
+        </p>
+
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Button onClick={handleLoadDemo} disabled={loading}>
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            {loading ? '正在加载演示数据…' : '一键加载全套脱敏演示数据'}
+          </Button>
+
+          {confirmClear ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="danger" onClick={handleClear}>
+                <RotateCcw className="h-4 w-4" />
+                确认清空全部工作台数据
+              </Button>
+              <Button variant="ghost" onClick={() => setConfirmClear(false)}>
+                取消
+              </Button>
+            </div>
+          ) : (
+            <Button variant="outline" onClick={handleClear}>
+              <RotateCcw className="h-4 w-4" />
+              清空工作台数据
+            </Button>
+          )}
+        </div>
+
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">
+          {DEMO_DATA_NOTE}
+        </p>
+
+        {feedback && (
+          <div
+            role="status"
+            className={
+              feedback.type === 'success'
+                ? 'mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs leading-relaxed text-emerald-800'
+                : 'mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs leading-relaxed text-rose-700'
+            }
+          >
+            {feedback.type === 'success' ? (
+              <CircleCheck className="mt-0.5 h-4 w-4 shrink-0" />
+            ) : (
+              <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+      </section>
+
+      <OverviewContent key={reloadKey} />
     </div>
   )
 }

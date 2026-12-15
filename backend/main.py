@@ -1,12 +1,21 @@
-"""CompetiMind 后端（第四阶段）—— FastAPI + SQLite + 文档解析 + 多智能体大模型。
+"""CompetiMind 后端（第五阶段）—— FastAPI + SQLite + 文档解析 + 多智能体大模型。
 
 启动：
     cd backend
     .venv/Scripts/python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 
-大模型配置（第四阶段新增）：
+生产（云平台单端口）：
+    先在项目根目录执行 npm run build，再执行
+    .venv/Scripts/python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
+    端口可由环境变量 PORT 覆盖（默认 8000），也可直接 python main.py 启动。
+
+大模型配置：
     复制 backend/.env.example 为 backend/.env 并填写 LLM_API_KEY；
     未配置密钥、超时或接口异常时，/api/ai/* 返回结构化错误，前端自动降级到本地规则引擎。
+
+AI 防刷（第五阶段新增）：
+    /api/ai/* 四个接口按客户端 IP 做内存滑动窗口限流，
+    每分钟上限由环境变量 AI_RATE_LIMIT_PER_MIN 配置（默认 20），超限返回 HTTP 429。
 
 接口文档：
     http://127.0.0.1:8000/docs
@@ -19,10 +28,13 @@
 from __future__ import annotations
 
 import io
+import os
+import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -38,10 +50,13 @@ DIST_DIR = ROOT_DIR / "dist"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 单文件上限 10MB
 SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".txt", ".md")
 
+# 云平台注入 PORT 时以环境变量为准（默认 8000）
+PORT = int(os.getenv("PORT", "8000") or 8000)
+
 app = FastAPI(
     title="CompetiMind API",
     description="竞智通后端：工作台数据持久化（SQLite）、PDF / Word 文档解析与多智能体大模型接口。",
-    version="0.4.0",
+    version="1.0.0",
 )
 
 # 开发期允许前端开发服务器跨域访问（生产为同源托管，不受影响）
@@ -409,9 +424,94 @@ def _llm_error(error: llm.LLMError) -> JSONResponse:
     )
 
 
+# --------------------------------------------------------------------------- #
+# AI 接口防刷：内存滑动窗口限流（第五阶段）
+# --------------------------------------------------------------------------- #
+#
+# - 按客户端 IP 统计最近 60 秒内的请求次数，超过上限返回 HTTP 429 与清晰 JSON 提示；
+# - 上限可通过环境变量 AI_RATE_LIMIT_PER_MIN 配置（默认 20），设为 0 表示不限流；
+# - 纯内存实现，单进程有效；多进程部署时每个 worker 各自计数（对防刷仍然有效）；
+# - 前端收到任何非 200 响应都会自动平滑降级到本地规则引擎，演示不会中断。
+
+AI_RATE_LIMIT_PER_MIN = max(0, int(os.getenv("AI_RATE_LIMIT_PER_MIN", "20") or 20))
+AI_RATE_WINDOW_SECONDS = 60
+# 防止恶意伪造大量 IP 导致内存增长：超过该数量时清理过期记录
+AI_RATE_MAX_CLIENTS = 5000
+
+_ai_rate_buckets: dict[str, deque[float]] = {}
+
+
+def _client_key(request: Request) -> str:
+    """优先取反代透传的真实客户端 IP，否则取直连 IP。"""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _prune_buckets(now: float) -> None:
+    if len(_ai_rate_buckets) <= AI_RATE_MAX_CLIENTS:
+        return
+    for key in [
+        key
+        for key, bucket in _ai_rate_buckets.items()
+        if not bucket or now - bucket[-1] >= AI_RATE_WINDOW_SECONDS
+    ]:
+        _ai_rate_buckets.pop(key, None)
+
+
+def _enforce_ai_rate_limit(request: Request) -> JSONResponse | None:
+    """未超限返回 None；超限时返回 429 响应。"""
+    if AI_RATE_LIMIT_PER_MIN <= 0:
+        return None
+
+    now = time.monotonic()
+    _prune_buckets(now)
+
+    key = _client_key(request)
+    bucket = _ai_rate_buckets.get(key)
+    if bucket is None:
+        bucket = deque()
+        _ai_rate_buckets[key] = bucket
+
+    while bucket and now - bucket[0] >= AI_RATE_WINDOW_SECONDS:
+        bucket.popleft()
+
+    if len(bucket) >= AI_RATE_LIMIT_PER_MIN:
+        retry_after = max(
+            1, int(AI_RATE_WINDOW_SECONDS - (now - bucket[0])) + 1
+        )
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={
+                "ok": False,
+                "generator": "llm",
+                "error": {
+                    "code": "rate_limited",
+                    "message": (
+                        f"AI 接口请求过于频繁：每分钟最多 {AI_RATE_LIMIT_PER_MIN} 次，"
+                        f"请约 {retry_after} 秒后重试；期间可继续使用本地规则引擎。"
+                    ),
+                },
+            },
+        )
+
+    bucket.append(now)
+    return None
+
+
 @app.post("/api/ai/parse-notice", tags=["多智能体大模型"])
-async def ai_parse_notice(payload: ParseNoticeRequest) -> Any:
+async def ai_parse_notice(payload: ParseNoticeRequest, request: Request) -> Any:
     """智能体 1 · 文档解析：提取 8 个核心字段 + 段落编号 + 原文逐字摘录（二次防幻觉校验）。"""
+    limited = _enforce_ai_rate_limit(request)
+    if limited is not None:
+        return limited
     try:
         result = await llm.parse_notice(payload.text)
     except llm.LLMError as error:
@@ -420,8 +520,11 @@ async def ai_parse_notice(payload: ParseNoticeRequest) -> Any:
 
 
 @app.post("/api/ai/check-compliance", tags=["多智能体大模型"])
-async def ai_check_compliance(payload: CheckComplianceRequest) -> Any:
+async def ai_check_compliance(payload: CheckComplianceRequest, request: Request) -> Any:
     """智能体 2 · 作品评估：对照通知解析结果逐项评估 pass / partial / missing。"""
+    limited = _enforce_ai_rate_limit(request)
+    if limited is not None:
+        return limited
     try:
         result = await llm.check_compliance(
             payload.notice.model_dump(), payload.workText, payload.workTitle
@@ -432,8 +535,11 @@ async def ai_check_compliance(payload: CheckComplianceRequest) -> Any:
 
 
 @app.post("/api/ai/advisor", tags=["多智能体大模型"])
-async def ai_advisor(payload: AdvisorRequest) -> Any:
+async def ai_advisor(payload: AdvisorRequest, request: Request) -> Any:
     """智能体 3 · 备赛顾问：结合画像 / 计划 / 通知上下文回答自由提问。"""
+    limited = _enforce_ai_rate_limit(request)
+    if limited is not None:
+        return limited
     try:
         result = await llm.ask_advisor(payload.question, payload.context)
     except llm.LLMError as error:
@@ -442,8 +548,11 @@ async def ai_advisor(payload: AdvisorRequest) -> Any:
 
 
 @app.post("/api/ai/generate-plan", tags=["多智能体大模型"])
-async def ai_generate_plan(payload: GeneratePlanRequest) -> Any:
+async def ai_generate_plan(payload: GeneratePlanRequest, request: Request) -> Any:
     """智能体 4 · 项目规划：生成四阶段个性化任务清单与建议截止日期（严格基于目标日期）。"""
+    limited = _enforce_ai_rate_limit(request)
+    if limited is not None:
+        return limited
     try:
         result = await llm.generate_plan(payload.model_dump())
     except llm.LLMError as error:
@@ -476,3 +585,10 @@ if DIST_DIR.is_dir():
         if index_file.is_file():
             return FileResponse(index_file)
         return JSONResponse(status_code=404, content={"detail": "前端构建产物缺失"})
+
+
+# 直接 `python main.py` 启动：监听 0.0.0.0，端口取环境变量 PORT（默认 8000）
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=PORT)
