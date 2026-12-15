@@ -156,8 +156,8 @@ export type PlanStageKey = 'prep' | 'core' | 'polish' | 'defense'
 /** 用户自评的当前基础 */
 export type FoundationLevel = 'zero' | 'basic' | 'experienced'
 
-/** 任务来源：规则引擎生成 / 用户手动新增 / 脱敏示例 / AI 备赛助手导入 */
-export type PlanTaskSource = 'rule' | 'user' | 'sample' | 'assistant'
+/** 任务来源：规则引擎生成 / 大模型生成 / 用户手动新增 / 脱敏示例 / AI 备赛助手导入 */
+export type PlanTaskSource = 'rule' | 'llm' | 'user' | 'sample' | 'assistant'
 
 /**
  * 规划任务。
@@ -313,6 +313,8 @@ export interface ParsedNotice {
   isSample: boolean
   /** 生成方式：rule = 本地规则解析引擎；llm = 第四阶段接入的大模型 */
   generator: 'rule' | 'llm'
+  /** 第四阶段：大模型不可用时的降级提示 / 截断提示（页面温和展示） */
+  fallbackNote?: string
 }
 
 /** 合规检查状态 */
@@ -359,6 +361,8 @@ export interface ComplianceReport {
   createdAt: string
   isSample: boolean
   generator: 'rule' | 'llm'
+  /** 第四阶段：大模型不可用时的降级提示（页面温和展示） */
+  fallbackNote?: string
 }
 
 /** 顾问回答中的分点建议 */
@@ -378,6 +382,8 @@ export interface AdvisorMessage {
   basis?: string[]
   createdAt: string
   generator?: 'rule' | 'llm'
+  /** 第四阶段：大模型不可用时的降级提示 */
+  fallbackNote?: string
 }
 
 /* ---------------- 模块 2.4：个人竞赛档案 ---------------- */

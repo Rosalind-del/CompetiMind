@@ -1,8 +1,12 @@
-"""CompetiMind 后端（第三阶段）—— FastAPI + SQLite + PDF/Word 文档解析。
+"""CompetiMind 后端（第四阶段）—— FastAPI + SQLite + 文档解析 + 多智能体大模型。
 
 启动：
     cd backend
     .venv/Scripts/python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+
+大模型配置（第四阶段新增）：
+    复制 backend/.env.example 为 backend/.env 并填写 LLM_API_KEY；
+    未配置密钥、超时或接口异常时，/api/ai/* 返回结构化错误，前端自动降级到本地规则引擎。
 
 接口文档：
     http://127.0.0.1:8000/docs
@@ -15,7 +19,6 @@
 from __future__ import annotations
 
 import io
-import os
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import db
+import llm
 
 BASE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = BASE_DIR.parent
@@ -36,8 +40,8 @@ SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".txt", ".md")
 
 app = FastAPI(
     title="CompetiMind API",
-    description="竞智通后端：工作台数据持久化（SQLite）与 PDF / Word 文档解析。",
-    version="0.3.0",
+    description="竞智通后端：工作台数据持久化（SQLite）、PDF / Word 文档解析与多智能体大模型接口。",
+    version="0.4.0",
 )
 
 # 开发期允许前端开发服务器跨域访问（生产为同源托管，不受影响）
@@ -76,7 +80,9 @@ class HealthResponse(BaseModel):
     docxSupported: bool = Field(description="是否支持 Word 文本提取（python-docx）")
     textSupported: bool = Field(description="是否支持 .txt / .md 纯文本")
     maxUploadMB: int
-    llmConfigured: bool = Field(description="大模型是否已配置（第四阶段启用）")
+    llmConfigured: bool = Field(description="是否已配置非空 LLM_API_KEY")
+    llmModel: str = Field(description="当前大模型名称，如 deepseek-chat")
+    llmBaseUrlHost: str = Field(description="大模型接口域名（仅域名，不含路径与密钥）")
     serverTime: str
 
 
@@ -108,7 +114,7 @@ def _module_available(name: str) -> bool:
 
 @app.get("/api/health", response_model=HealthResponse, tags=["系统"])
 def health() -> HealthResponse:
-    """后端状态、SQLite 就绪状态、文档解析支持状态。"""
+    """后端状态、SQLite 就绪状态、文档解析支持状态与大模型配置状态（动态读取）。"""
     ready = db.is_ready()
     return HealthResponse(
         status="ok",
@@ -121,7 +127,9 @@ def health() -> HealthResponse:
         docxSupported=_module_available("docx"),
         textSupported=True,
         maxUploadMB=MAX_UPLOAD_BYTES // (1024 * 1024),
-        llmConfigured=bool(os.environ.get("COMPETIMIND_LLM_API_KEY")),
+        llmConfigured=llm.is_configured(),
+        llmModel=llm.model_name(),
+        llmBaseUrlHost=llm.base_url_host(),
         serverTime=db.now_iso(),
     )
 
@@ -338,6 +346,109 @@ async def extract_document(file: UploadFile = File(...)) -> ExtractResponse:
         pages=pages,
         warnings=warnings,
     )
+
+
+# --------------------------------------------------------------------------- #
+# 多智能体大模型接口（第四阶段）
+# --------------------------------------------------------------------------- #
+#
+# 统一约定：
+# - 成功：HTTP 200，返回 {"ok": true, "generator": "llm", "model": ..., ...}
+# - 失败：HTTP 400（请求本身不合法）/ 503（未配置密钥、超时、接口异常、输出不合法），
+#         返回 {"ok": false, "error": {"code": ..., "message": ...}}
+# - 前端收到任何非 200 响应都会无感降级到本地规则引擎，演示永不崩溃。
+# - 任何情况下都不会返回或记录 LLM_API_KEY。
+
+
+class ParseNoticeRequest(BaseModel):
+    text: str = Field(description="竞赛通知全文")
+    isSample: bool = Field(default=False, description="是否为内置脱敏虚构示例")
+
+
+class NoticeFieldPayload(BaseModel):
+    key: str
+    label: str = ""
+    items: list[str] = Field(default_factory=list)
+    found: bool = False
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class NoticePayload(BaseModel):
+    title: str = ""
+    fields: list[NoticeFieldPayload] = Field(default_factory=list)
+    paragraphs: list[str] = Field(default_factory=list)
+
+
+class CheckComplianceRequest(BaseModel):
+    notice: NoticePayload = Field(description="智能体 1 的通知解析结果（作为检查基准）")
+    workText: str = Field(description="作品说明书全文")
+    workTitle: str = Field(default="", description="作品说明书标题")
+
+
+class AdvisorRequest(BaseModel):
+    question: str
+    context: dict[str, Any] = Field(
+        default_factory=dict, description="学生画像 / 备赛计划 / 已解析通知的精简上下文"
+    )
+
+
+class GeneratePlanRequest(BaseModel):
+    competition: dict[str, Any]
+    profile: dict[str, Any] = Field(default_factory=dict)
+    targetDate: str = Field(description="用户自定义目标完成日期 YYYY-MM-DD（非官方时间）")
+    weeklyHours: float = Field(default=8)
+    level: str = Field(default="basic")
+    today: str = Field(description="生成基准日 YYYY-MM-DD")
+
+
+def _llm_error(error: llm.LLMError) -> JSONResponse:
+    status = 400 if error.code == "bad_request" else 503
+    return JSONResponse(
+        status_code=status,
+        content={"ok": False, "generator": "llm", "error": error.to_dict()},
+    )
+
+
+@app.post("/api/ai/parse-notice", tags=["多智能体大模型"])
+async def ai_parse_notice(payload: ParseNoticeRequest) -> Any:
+    """智能体 1 · 文档解析：提取 8 个核心字段 + 段落编号 + 原文逐字摘录（二次防幻觉校验）。"""
+    try:
+        result = await llm.parse_notice(payload.text)
+    except llm.LLMError as error:
+        return _llm_error(error)
+    return {"ok": True, **result}
+
+
+@app.post("/api/ai/check-compliance", tags=["多智能体大模型"])
+async def ai_check_compliance(payload: CheckComplianceRequest) -> Any:
+    """智能体 2 · 作品评估：对照通知解析结果逐项评估 pass / partial / missing。"""
+    try:
+        result = await llm.check_compliance(
+            payload.notice.model_dump(), payload.workText, payload.workTitle
+        )
+    except llm.LLMError as error:
+        return _llm_error(error)
+    return {"ok": True, **result}
+
+
+@app.post("/api/ai/advisor", tags=["多智能体大模型"])
+async def ai_advisor(payload: AdvisorRequest) -> Any:
+    """智能体 3 · 备赛顾问：结合画像 / 计划 / 通知上下文回答自由提问。"""
+    try:
+        result = await llm.ask_advisor(payload.question, payload.context)
+    except llm.LLMError as error:
+        return _llm_error(error)
+    return {"ok": True, **result}
+
+
+@app.post("/api/ai/generate-plan", tags=["多智能体大模型"])
+async def ai_generate_plan(payload: GeneratePlanRequest) -> Any:
+    """智能体 4 · 项目规划：生成四阶段个性化任务清单与建议截止日期（严格基于目标日期）。"""
+    try:
+        result = await llm.generate_plan(payload.model_dump())
+    except llm.LLMError as error:
+        return _llm_error(error)
+    return {"ok": True, **result}
 
 
 # --------------------------------------------------------------------------- #

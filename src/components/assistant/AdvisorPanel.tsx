@@ -12,9 +12,11 @@ import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { getCompetitionById } from '@/data/competitions'
+import { useBackendStatus, useLlmModel, useLlmReady } from '@/lib/api'
 import { getAgentProvider } from '@/lib/agent'
 import { QUICK_QUESTIONS, type AdvisorContext } from '@/lib/advisor'
 import { formatFullDate } from '@/lib/date'
+import { LLM_NOT_CONFIGURED_NOTE } from '@/lib/llmStatus'
 import { cn } from '@/lib/cn'
 import type { AdvisorMessage, CompetitionPlan, ParsedNotice, StudentProfile } from '@/types'
 
@@ -44,6 +46,9 @@ export function AdvisorPanel({
 }: AdvisorPanelProps) {
   const [input, setInput] = useState('')
   const [running, setRunning] = useState(false)
+  const backendStatus = useBackendStatus()
+  const llmReady = useLlmReady()
+  const llmModel = useLlmModel()
   /** 新回答落库后，需要滚动到最新一轮提问的起点 */
   const pendingScrollRef = useRef(false)
   const turnRef = useRef<HTMLLIElement | null>(null)
@@ -91,11 +96,15 @@ export function AdvisorPanel({
       const reply: AdvisorMessage = {
         id: createMessageId(),
         role: 'assistant',
-        content: '已基于你的画像、备赛计划与已解析通知生成建议：',
+        content:
+          answer.generator === 'llm'
+            ? '已基于你的画像、备赛计划与已解析通知，由大模型生成建议：'
+            : '已基于你的画像、备赛计划与已解析通知生成建议：',
         sections: answer.sections,
         basis: answer.basis,
         createdAt: new Date().toISOString(),
-        generator: provider.id,
+        generator: answer.generator,
+        fallbackNote: answer.fallbackNote,
       }
       pendingScrollRef.current = true
       onAppendMessages([userMessage, reply])
@@ -114,11 +123,21 @@ export function AdvisorPanel({
             当前上下文
           </h3>
           <Badge variant="neutral">智能体 3 · 备赛顾问</Badge>
-          <Badge variant="outline">规则生成 · 第四阶段切换大模型</Badge>
+          <Badge variant={llmReady ? 'default' : 'outline'}>
+            {llmReady
+              ? `大模型生成 · ${llmModel ?? '已配置模型'}`
+              : '规则引擎生成'}
+          </Badge>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-slate-500">
-          顾问会自动读取以下本机数据生成建议，不上传服务器；本阶段基于画像 / 计划 / 规则库生成，第四阶段无缝切换真实大模型。
+          顾问会自动读取以下本机数据生成建议；后端在线且已配置大模型密钥时优先调用真实大模型，
+          未配置或请求失败时自动降级为本地规则引擎，演示不会中断。
         </p>
+        {backendStatus === 'online' && !llmReady && (
+          <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+            {LLM_NOT_CONFIGURED_NOTE}
+          </p>
+        )}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <ContextCard
@@ -235,14 +254,22 @@ export function AdvisorPanel({
                       <span className="text-xs font-semibold text-slate-900">
                         备赛顾问
                       </span>
-                      <Badge variant="outline">
-                        {message.generator === 'llm' ? '大模型' : '规则生成'}
+                      <Badge
+                        variant={message.generator === 'llm' ? 'default' : 'outline'}
+                      >
+                        {message.generator === 'llm' ? '大模型生成' : '规则引擎生成'}
                       </Badge>
                     </div>
 
                     <p className="mt-2 text-sm leading-relaxed text-slate-700">
                       {message.content}
                     </p>
+
+                    {message.fallbackNote && (
+                      <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-800">
+                        {message.fallbackNote}
+                      </p>
+                    )}
 
                     {message.sections?.map((section) => (
                       <div key={section.title} className="mt-3">

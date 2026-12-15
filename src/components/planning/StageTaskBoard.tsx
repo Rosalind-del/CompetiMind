@@ -19,7 +19,8 @@ const STATUS_OPTIONS: { value: PlanTaskStatus; label: string }[] = [
 ]
 
 const SOURCE_LABELS: Record<PlanTask['source'], string> = {
-  rule: '规则生成',
+  rule: '规则引擎生成',
+  llm: '大模型生成',
   user: '手动新增',
   sample: '脱敏示例',
   assistant: '备赛助手导入',

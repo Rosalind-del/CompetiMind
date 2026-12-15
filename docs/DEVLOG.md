@@ -534,3 +534,71 @@
 2. 设计提示词与结果校验策略，保留规则引擎作为降级方案；
 3. 完成后构建 + 验证 + 提交 + 追加本记录。
 
+---
+
+## 2026-12-15 · 第四阶段（接入真实大模型 + 防幻觉校验 + 规则引擎自动降级）
+
+开始前确认工作区位于第三阶段提交 `a013659`。本轮目标：把四个智能体从「本地规则引擎」升级为「真实大模型优先 + 规则引擎保底」的双引擎，并保证未配置密钥时演示完全不中断。
+
+### 0. 第三阶段验收体验优化：拖拽文件上传
+
+- 新增 `src/hooks/useFileDrop.ts`：只响应 `DataTransfer.types` 含 `Files` 的拖拽（拖文字不受影响），用进入/离开计数器避免子元素导致的高亮闪烁；`onDrop` 中 `preventDefault()` **拦截浏览器默认的「把文件名当文本插入输入框」行为**，改为触发文件上传与文本提取。
+- `ParserPanel.tsx`（智能体 1）与 `ReviewerPanel.tsx`（智能体 2 的「竞赛要求基准」「我的作品说明书」两个输入区）接入该 hook：拖入悬停时输入框变为品牌色边框 + 虚线高亮遮罩，提示「松开鼠标即可上传并提取文本」；`onDragOver` 设置 `dropEffect = 'copy'`。
+- 上传成功后沿用第三阶段的 `loadDocumentText()`：`.txt` / `.md` 本地读取，`.pdf` / `.docx` 走后端提取。
+
+### 1. 后端大模型引擎与安全配置（backend/）
+
+- **依赖**：使用腾讯云镜像 `-i https://mirrors.cloud.tencent.com/pypi/simple` 在 `backend/.venv` 安装 `httpx`（实测 0.29.0）与 `python-dotenv`（实测 1.2.4），`backend/requirements.txt` 同步更新。
+- **配置模板**：新增 `backend/.env.example`（`LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` / `LLM_TIMEOUT_SECONDS`）；**未创建任何含真实密钥的 `.env`**；`.gitignore` 已忽略 `backend/.env`（本轮复核确认）。
+- **自动加载**：`backend/llm.py` 导入时 `load_dotenv(backend/.env, override=False)`（系统环境变量优先）；`get_settings()` 每次调用重新读环境变量，配置变更后重启即生效。
+- **密钥安全**：异常信息统一经 `_redact()` 脱敏（替换密钥本身 + `Bearer ***`）；`llmBaseUrlHost` 只返回域名（`urlparse().hostname`）；日志、报错与任何 API 响应都不包含 `LLM_API_KEY`。
+- **`GET /api/health` 升级**：动态返回 `llmConfigured`（是否配置非空密钥）、`llmModel`（如 `deepseek-chat`）、`llmBaseUrlHost`（如 `api.deepseek.com`）；版本号升为 0.4.0。
+- **引擎实现**（`backend/llm.py`）：
+  - 统一通过 `httpx.AsyncClient` 调用 OpenAI 兼容的 `POST {base_url}/chat/completions`，默认带 `response_format={"type":"json_object"}`；若上游返回 HTTP 400（部分兼容网关不支持）自动去掉该参数重试一次；
+  - JSON 容错：剥离 ```json 代码围栏 → `json.loads` → 失败时按括号配对截取首个完整 JSON 块 → 仍失败则追加「只输出 JSON」的纠正重试一次；
+  - 所有失败都转成结构化 `LLMError(code, message)`，code 取值：`not_configured` / `timeout` / `upstream_error` / `invalid_output` / `bad_request`。
+- **4 个智能体接口**（`backend/main.py`，成功 `{"ok": true, "generator": "llm", ...}`，失败 HTTP 400/503 + `{"ok": false, "error": {...}}`）：
+  1. `POST /api/ai/parse-notice`：8 个核心字段 + 段落编号 + 原文逐字摘录。**二次防幻觉校验**：摘录忽略空白后必须逐字出现在所标注段落（段落号错误时在全文中定位并纠正真实段落号），原文找不到的摘录一律丢弃；条目若既不在原文中也不在已校验摘录中则丢弃；校验后无有效证据的字段严格置为「未找到」（`found=false`，前端展示「原文未明确提及，请人工核实」）。
+  2. `POST /api/ai/check-compliance`：检查项**完全由后端从通知解析结果构建**（维度命名与规则引擎一致，流程性条款归入未纳入检查项），大模型只对 `index` 逐项返回 `pass / partial / missing`、命中片段与修改建议；命中片段必须真实出现在作品说明书中，否则丢弃；未覆盖到的 index 保守判为 `partial` 并提示人工核对。
+  3. `POST /api/ai/advisor`：结合画像 / 备赛计划 / 已解析通知上下文回答自由提问，返回 `sections` + `basis`；提示词明确**严禁编造官方赛事时间或获奖数据**。
+  4. `POST /api/ai/generate-plan`：四阶段（prep / core / polish / defense）个性化任务清单；阶段时间窗由后端按 20/40/25/15 权重从「今天 → 用户目标日期」推算，大模型给出的 `dueDate` 一律夹回该阶段时间窗（不会越过目标日期）；任一阶段缺任务则判为输出不合法并抛错，由前端降级。
+
+### 2. 前端无缝接入与双引擎自动降级
+
+- `src/lib/api.ts`：新增 `aiParseNotice` / `aiCheckCompliance` / `aiAskAdvisor` / `aiGeneratePlan` 四个调用（超时 60s，大于后端默认 45s）、`AiUnavailableError`、`isLlmReady()` / `getLlmModel()` / `useLlmReady()` / `useLlmModel()`（缓存自 `/api/health`）；网络不可达时标记离线并抛出结构化错误。
+- `src/lib/agent.ts`：`getAgentProvider()` 改为返回 `hybridAgentProvider`——`isLlmReady()` 为真时优先调用大模型（结果 `generator: 'llm'`），任何异常或未配置密钥时自动降级回 `ruleBasedAgentProvider`（`generator: 'rule'`），并通过 `fallbackNote` 给出温和提示；顾问接口返回 `generator` 与 `fallbackNote`。
+- `src/lib/planning.ts`：`generateStagePlan(input, generator?, onMeta?)` 默认双引擎；显式传入生成器时直接使用（加载脱敏示例固定用规则引擎，保证示例数据可复现）；任务来源新增 `llm`。
+- 新增 `src/lib/llmStatus.ts`：集中管理降级提示文案与错误原因提取（避免 `agent.ts` 与 `planning.ts` 循环依赖）。
+- **页面标识**：`BackendStatusBadge` 升级为「SQLite · DeepSeek 就绪」（或对应模型名，绿色）/「SQLite · 规则保底模式」（琥珀色）/「本地离线模式」（灰色）；ParserPanel、ReviewerPanel、AdvisorPanel、PlanningPage 的结果卡片统一展示「大模型生成」或「规则引擎生成」徽标，未配置密钥时展示 `backend/.env` 配置提示。
+
+### 3. 一键启动与收尾
+
+- 新增根目录 `start-app.bat`：检查/创建 `backend/.venv`、按腾讯云镜像装依赖、提示 `.env` 缺失、分别拉起后端 8000 与前端 5173。
+- `src/config/site.ts`：`SITE.stage` 更新为「第四阶段完成 · 多智能体大模型已接入」，版本号 0.4.0，`ROADMAP` 第四阶段状态改为「已完成」；侧边栏底部阶段说明同步更新。
+
+### 4. 验证记录
+
+| 验证项 | 结果 |
+| --- | --- |
+| 依赖安装 | 腾讯云镜像安装成功：httpx 0.29.0、python-dotenv 1.2.4 |
+| `npm run lint`（oxlint） | 0 warnings / 0 errors（87 个文件） |
+| `npm run build`（tsc -b + vite build） | 通过，产物 CSS 44.11 kB、JS 679.40 kB（gzip 197.77 kB）；仅有原有的大包体积提示，无错误 |
+| 后端重启 | 旧进程结束后重新启动，加载第四阶段代码 |
+| `GET /api/health` | `version=0.4.0`、`sqliteReady=true`、11 张表、`llmConfigured=false`、`llmModel=deepseek-chat`、`llmBaseUrlHost=api.deepseek.com`（仅域名，无路径与密钥） |
+| 无密钥降级（4 个接口逐一 curl） | `/api/ai/parse-notice`、`/api/ai/check-compliance`、`/api/ai/advisor`、`/api/ai/generate-plan` 均返回 `{"ok": false, "error": {"code": "not_configured", ...}}`，响应体中无任何密钥 |
+| 密钥不泄露 | 响应与报错只含域名与中文说明；异常信息经脱敏处理 |
+
+说明：按本轮要求，前端只执行 lint 与 build，未安装 puppeteer、未编写无头浏览器脚本；真实大模型链路（DeepSeek 实测）待用户配置 `backend/.env` 后验收。
+
+### 5. 本次未做（边界）
+
+- 未配置真实密钥，因此**未实测 DeepSeek 真实返回质量**；大模型解析容错与防幻觉校验逻辑已实现，待用户配置后实测；
+- 未做流式输出与多轮对话上下文记忆（顾问每次请求独立携带精简上下文）；
+- 未做登录、账号体系与权限；未做跨设备冲突合并；
+- 平台仍不录入、不推测主办方官方时间与获奖结果。
+
+### 6. 下一步
+
+1. 用户配置 `backend/.env` 后实测真实 DeepSeek 效果，重点核对解析字段准确率与合规检查判定质量；
+2. 第五阶段：功能补全、UI 打磨、端到端测试与缺陷修复。
+

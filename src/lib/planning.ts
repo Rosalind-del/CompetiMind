@@ -1,5 +1,7 @@
+import { aiGeneratePlan, getBackendStatus, isLlmReady } from '@/lib/api'
 import { CATEGORY_DEFAULT_SKILLS } from '@/data/options'
 import { addDays, diffDays } from '@/lib/date'
+import { degradeNote, errorReason, LLM_NOT_CONFIGURED_NOTE } from '@/lib/llmStatus'
 import type {
   Competition,
   CompetitionCategory,
@@ -11,14 +13,15 @@ import type {
 } from '@/types'
 
 /**
- * 备赛规划规则引擎（模块 2.2）。
+ * 备赛规划规则引擎（模块 2.2，第四阶段升级为双引擎）。
  *
  * 设计目标：可解释、零臆造。
  * - 四个阶段固定：前期准备与选题 → 核心方案与实现 → 成果打磨与文档 → 答辩演练与提交检查；
  * - 任务内容由「竞赛分类 + 15 项重点赛事要点 + 学生画像 + 用户输入」规则拼装，每条都写明依据；
  * - 所有日期都从「用户自定义目标完成日期」倒推，是建议截止日期，
  *   平台不录入、不推测任何主办方官方报名或比赛时间；
- * - 第四阶段接入大模型时，只需实现 PlanGenerator 接口即可替换生成实现。
+ * - 第四阶段：后端在线且已配置 LLM_API_KEY 时优先调用 /api/ai/generate-plan，
+ *   失败/超时/未配置时自动无缝降级回本规则引擎（generateStagePlan 默认双引擎）。
  */
 
 export const PLAN_STAGES: PlanStageMeta[] = [
@@ -59,7 +62,7 @@ export const FOUNDATION_LEVELS: {
 ]
 
 export const PLAN_DISCLAIMER =
-  '规划由平台规则引擎生成，任务内容为平台整理的通用备赛建议，仅供参考；所有日期均从你设置的目标完成日期倒推，不是主办方官方报名或比赛时间。'
+  '规划由大模型或平台规则引擎生成（未配置大模型密钥时自动使用规则引擎），任务内容为平台整理的通用备赛建议，仅供参考；所有日期均从你设置的目标完成日期倒推，不是主办方官方报名或比赛时间。'
 
 /** 阶段时间窗（从今天到目标日期按权重切分） */
 export interface StageWindow {
@@ -345,25 +348,99 @@ export const ruleBasedPlanGenerator: PlanGenerator = (input) =>
     input.today,
   )
 
+/** 第四阶段：大模型生成器（后端已对阶段与建议日期做校验，日期一律夹在目标日期推算的时间窗内） */
+export const llmPlanGenerator: PlanGenerator = async (input) => {
+  const { competition, profile } = input
+  const result = await aiGeneratePlan({
+    competition: {
+      name: competition.name,
+      category: competition.category,
+      disciplines: competition.disciplines,
+      featured: competition.featured
+        ? {
+            group: competition.featured.group,
+            teamShape: competition.featured.teamShape,
+            prepPoints: competition.featured.prepPoints,
+            skills: competition.featured.skills,
+            weeklyHours: competition.featured.weeklyHours,
+          }
+        : undefined,
+    },
+    profile: {
+      majorName: profile.majorName,
+      major: profile.major,
+      grade: profile.grade,
+      skills: profile.skills,
+      interests: profile.interests,
+      weeklyHours: profile.weeklyHours,
+    },
+    targetDate: input.targetDate,
+    weeklyHours: input.weeklyHours,
+    level: input.level,
+    today: input.today,
+  })
+
+  return result.tasks.map((task) => ({
+    stage: task.stage,
+    title: task.title,
+    detail: task.detail,
+    dueDate: task.dueDate,
+  }))
+}
+
 export function createTaskId(): string {
   return `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-/**
- * 生成阶段性备赛规划（统一入口）。
- * @param generator 可替换的生成器，默认使用规则引擎；第四阶段可传入大模型实现
- */
-export async function generateStagePlan(
-  input: PlanGenerationInput,
-  generator: PlanGenerator = ruleBasedPlanGenerator,
-): Promise<PlanTask[]> {
-  const drafts = await generator(input)
+/** 生成结果元信息：实际使用的引擎与降级提示 */
+export interface PlanGenerationMeta {
+  generator: 'rule' | 'llm'
+  /** 降级或截断提示（页面温和展示） */
+  note?: string
+}
+
+function toTasks(drafts: PlanTaskDraft[], generator: 'rule' | 'llm'): PlanTask[] {
   return drafts.map((draft) => ({
     ...draft,
     id: createTaskId(),
     status: 'todo' as const,
-    source: 'rule' as const,
+    source: generator === 'llm' ? ('llm' as const) : ('rule' as const),
   }))
+}
+
+/**
+ * 生成阶段性备赛规划（统一入口，第四阶段默认双引擎）。
+ *
+ * - 不传 generator：后端在线且已配置 LLM_API_KEY 时优先调用大模型；
+ *   未配置 / 离线 / 请求失败或超时则自动无缝降级回规则引擎，并通过 onMeta 给出温和提示；
+ * - 显式传入 generator：直接使用该生成器（如加载脱敏示例时固定使用规则引擎）。
+ */
+export async function generateStagePlan(
+  input: PlanGenerationInput,
+  generator?: PlanGenerator,
+  onMeta?: (meta: PlanGenerationMeta) => void,
+): Promise<PlanTask[]> {
+  if (generator) {
+    const drafts = await generator(input)
+    onMeta?.({ generator: 'rule' })
+    return toTasks(drafts, 'rule')
+  }
+
+  if (isLlmReady()) {
+    try {
+      const drafts = await llmPlanGenerator(input)
+      onMeta?.({ generator: 'llm' })
+      return toTasks(drafts, 'llm')
+    } catch (error) {
+      onMeta?.({ generator: 'rule', note: degradeNote(errorReason(error)) })
+      return toTasks(await ruleBasedPlanGenerator(input), 'rule')
+    }
+  }
+
+  const note =
+    getBackendStatus() === 'online' ? LLM_NOT_CONFIGURED_NOTE : undefined
+  onMeta?.({ generator: 'rule', note })
+  return toTasks(await ruleBasedPlanGenerator(input), 'rule')
 }
 
 export interface StageProgress {

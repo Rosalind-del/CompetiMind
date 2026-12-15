@@ -16,12 +16,15 @@ import { Button } from '@/components/ui/button'
 import { getCompetitionById } from '@/data/competitions'
 import { SAMPLE_PLAN_NOTE } from '@/data/samplePlan'
 import { usePlanning } from '@/hooks/usePlanning'
+import { useBackendStatus, useLlmModel, useLlmReady } from '@/lib/api'
+import { LLM_NOT_CONFIGURED_NOTE } from '@/lib/llmStatus'
 import { cn } from '@/lib/cn'
 import { formatFullDate, getTodayISO } from '@/lib/date'
 import {
   computePlanProgress,
   generateStagePlan,
   PLAN_DISCLAIMER,
+  type PlanGenerationMeta,
 } from '@/lib/planning'
 import type { FoundationLevel } from '@/types'
 
@@ -44,6 +47,9 @@ export default function PlanningPage() {
   } = usePlanning()
 
   const [today] = useState(() => getTodayISO())
+  const backendStatus = useBackendStatus()
+  const llmReady = useLlmReady()
+  const llmModel = useLlmModel()
   const [selectedId, setSelectedId] = useState<string | null>(
     () => plan.items[0]?.competitionId ?? null,
   )
@@ -51,6 +57,8 @@ export default function PlanningPage() {
   const [generating, setGenerating] = useState(false)
   const [loadingSample, setLoadingSample] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  /** 本次生成实际使用的引擎与降级提示 */
+  const [lastMeta, setLastMeta] = useState<PlanGenerationMeta | null>(null)
 
   const activeCompetition = selectedId
     ? getCompetitionById(selectedId)
@@ -76,14 +84,22 @@ export default function PlanningPage() {
     setGenerating(true)
     setMessage(null)
     try {
-      const tasks = await generateStagePlan({
-        competition: activeCompetition,
-        profile,
-        targetDate: params.targetDate,
-        weeklyHours: params.weeklyHours,
-        level: params.level,
-        today,
-      })
+      let meta: PlanGenerationMeta = { generator: 'rule' }
+      const tasks = await generateStagePlan(
+        {
+          competition: activeCompetition,
+          profile,
+          targetDate: params.targetDate,
+          weeklyHours: params.weeklyHours,
+          level: params.level,
+          today,
+        },
+        undefined,
+        (result) => {
+          meta = result
+        },
+      )
+      setLastMeta(meta)
       const now = new Date().toISOString()
       savePlan({
         competitionId: activeCompetition.id,
@@ -94,10 +110,14 @@ export default function PlanningPage() {
         createdAt: activePlan?.createdAt ?? now,
         updatedAt: now,
         isSample: false,
-        generator: 'rule',
+        generator: meta.generator,
       })
+      const engine =
+        meta.generator === 'llm'
+          ? `大模型生成（${llmModel ?? '已配置模型'}）`
+          : '规则引擎生成'
       setMessage(
-        `已为「${activeCompetition.name}」生成 ${tasks.length} 条分阶段任务，建议截止日期均从你设置的目标日期倒推。`,
+        `已为「${activeCompetition.name}」生成 ${tasks.length} 条分阶段任务（${engine}），建议截止日期均从你设置的目标日期倒推。${meta.note ? ` ${meta.note}` : ''}`,
       )
     } finally {
       setGenerating(false)
@@ -134,7 +154,9 @@ export default function PlanningPage() {
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-bold text-slate-900">AI 竞赛规划</h2>
-          <Badge variant="default">规则引擎生成</Badge>
+          <Badge variant={llmReady ? 'default' : 'neutral'}>
+            {llmReady ? `大模型生成 · ${llmModel ?? '已配置模型'}` : '规则引擎生成'}
+          </Badge>
           <Badge variant="neutral">四阶段任务清单</Badge>
         </div>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-600">
@@ -146,6 +168,11 @@ export default function PlanningPage() {
           </span>
           。
         </p>
+        {backendStatus === 'online' && !llmReady && (
+          <p className="mt-3 max-w-3xl rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+            {LLM_NOT_CONFIGURED_NOTE}
+          </p>
+        )}
       </section>
 
       {message && (
@@ -376,6 +403,13 @@ export default function PlanningPage() {
                         {activePlan.isSample && (
                           <Badge variant="warning">虚构演示数据</Badge>
                         )}
+                        <Badge
+                          variant={activePlan.generator === 'llm' ? 'default' : 'outline'}
+                        >
+                          {activePlan.generator === 'llm'
+                            ? '大模型生成'
+                            : '规则引擎生成'}
+                        </Badge>
                         <Badge variant="outline">
                           {activeCompetition.category}
                         </Badge>
@@ -401,6 +435,12 @@ export default function PlanningPage() {
                   {activePlan.isSample && (
                     <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
                       {SAMPLE_PLAN_NOTE}
+                    </p>
+                  )}
+
+                  {lastMeta?.note && (
+                    <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+                      {lastMeta.note}
                     </p>
                   )}
 

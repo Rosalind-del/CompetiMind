@@ -4,14 +4,14 @@
 
 面向大学生的 AI 竞赛服务平台，解决竞赛信息分散、选赛困难、备赛规划不清晰、竞赛过程难以管理等问题。
 
-当前进度：**第三阶段完成 · 前后端与文档解析已打通**
+当前进度：**第四阶段完成 · 多智能体大模型已接入**
 - 第一阶段（基础架构 + 设计系统 + 首页）：已完成
 - 模块 2.1（84 项竞赛目录 + 工作台概览 + 智能竞赛推荐）：已完成
 - 模块 2.2（AI 竞赛规划 + 竞赛日历）：已完成
 - 模块 2.3（AI 备赛助手 · 多智能体协作工作台）：已完成
 - 模块 2.4（个人竞赛档案 + 竞赛项目管理）：已完成
 - 第三阶段（FastAPI + SQLite 后端 + PDF/Word 文档解析）：已完成
-- 第四阶段（接入大模型）：未开始
+- 第四阶段（接入 DeepSeek / OpenAI 兼容大模型 + 防幻觉校验 + 规则引擎自动降级）：已完成
 
 ## 技术栈
 
@@ -24,7 +24,7 @@
 | 后端 | Python 3.13 + FastAPI + Uvicorn（第三阶段） |
 | 数据库 | SQLite（第三阶段，`backend/data/competimind.db`） |
 | 文档解析 | pypdf（PDF）+ python-docx（Word），均为纯 Python 轮子 |
-| AI | 大语言模型 API（第四阶段，待选型） |
+| AI | DeepSeek / OpenAI 兼容 `/chat/completions`（第四阶段，httpx 调用）+ 本地规则引擎保底 |
 
 ## 快速开始
 
@@ -48,15 +48,22 @@ npm run dev
 # 1. 进入后端目录并创建虚拟环境
 cd backend
 python -m venv .venv
-.venv/Scripts/python.exe -m pip install -r requirements.txt   # Windows
+.venv/Scripts/python.exe -m pip install -i https://mirrors.cloud.tencent.com/pypi/simple -r requirements.txt   # Windows
 # .venv/bin/python -m pip install -r requirements.txt         # macOS / Linux
 
-# 2. 启动后端（http://127.0.0.1:8000，接口文档见 /docs）
+# 2. （第四阶段，可选）配置大模型密钥
+#    复制 backend/.env.example 为 backend/.env，填写 LLM_API_KEY 后重启后端
+#    不配置也能完整演示：智能体自动降级为本地规则引擎
+
+# 3. 启动后端（http://127.0.0.1:8000，接口文档见 /docs）
 .venv/Scripts/python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
+Windows 一键启动（第四阶段新增）：双击项目根目录的 `start-app.bat`，同时拉起后端 8000 与前端 5173。
+
 - 前端开发服务器已配置代理：`/api` 自动转发到 `http://127.0.0.1:8000`。
-- **后端未启动时前端不会报错**：自动降级为纯浏览器 localStorage 模式，工作台顶栏与侧边栏底部显示「本地离线模式」；后端在线时显示「后端已连接 · SQLite」。
+- **后端未启动时前端不会报错**：自动降级为纯浏览器 localStorage 模式，工作台顶栏与侧边栏底部显示「本地离线模式」；后端在线时显示「SQLite · DeepSeek 就绪」（已配置密钥）或「SQLite · 规则保底模式」（未配置密钥）。
+- **大模型不可用时不会崩溃**：未配置密钥、超时或接口异常时，四个智能体自动无缝降级回本地规则引擎，并在结果卡片上给出温和提示。
 - 首次连接后端时，若 SQLite 为空而浏览器已有数据，会自动把本地数据迁移写入 SQLite，不丢失已有演示数据。
 - 单端口运行（为第六阶段部署铺路）：执行 `npm run build` 生成 `dist/` 后，后端会同时托管前端静态资源并做 SPA 路由回退，直接访问 `http://127.0.0.1:8000/` 即可。
 
@@ -68,15 +75,21 @@ npm run build
 npm run lint
 ```
 
-## 后端接口（第三阶段）
+## 后端接口（第三 / 四阶段）
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /api/health` | 后端状态、SQLite 就绪状态、PDF/Word 解析支持状态、`llmConfigured`（第四阶段启用） |
+| `GET /api/health` | 后端状态、SQLite 就绪状态、PDF/Word 解析支持状态、`llmConfigured`、`llmModel`、`llmBaseUrlHost`（仅域名） |
 | `GET /api/workspace` | 一次汇总拉取全部模块数据 |
 | `GET /api/workspace/{section}` | 读取单个模块数据（profile / plan / planning / calendar / assistant / archives / projects） |
 | `PUT /api/workspace/{section}` | 整体保存单个模块数据（事务内整段替换，记录 `updated_at`） |
 | `POST /api/documents/extract` | 上传 `.pdf` / `.docx` / `.txt` / `.md`，返回提取后的纯文本、字符数、页数/段落数与文件类型（单文件 ≤ 10MB） |
+| `POST /api/ai/parse-notice` | 智能体 1 · 文档解析：8 个核心字段 + 段落编号 + 原文逐字摘录（后端二次防幻觉校验） |
+| `POST /api/ai/check-compliance` | 智能体 2 · 作品评估：逐项 pass / partial / missing + 原文依据、命中片段与修改建议 |
+| `POST /api/ai/advisor` | 智能体 3 · 备赛顾问：结合画像 / 计划 / 通知上下文回答自由提问，返回分点建议与参考依据 |
+| `POST /api/ai/generate-plan` | 智能体 4 · 项目规划：四阶段个性化任务清单与建议截止日期（严格基于用户目标日期推算） |
+
+大模型接口约定：成功返回 `{"ok": true, "generator": "llm", ...}`；未配置密钥 / 超时 / 接口异常 / 输出不合法时返回 HTTP 503 与 `{"ok": false, "error": {"code", "message"}}`，前端据此自动降级。任何情况下都不会返回或记录 `LLM_API_KEY`。
 
 完整接口文档与在线调试：http://127.0.0.1:8000/docs
 
@@ -90,10 +103,13 @@ CompetiMind/
 ├── tsconfig*.json             # TypeScript 配置（严格模式）
 ├── public/favicon.svg         # 品牌图标
 ├── docs/DEVLOG.md             # 开发记录（设计协作记录素材）
+├── start-app.bat              # 第四阶段：Windows 一键启动（后端 8000 + 前端 5173）
 ├── backend/                   # 第三阶段：FastAPI + SQLite 后端
-│   ├── main.py                # 接口定义、文档解析、生产静态托管与 SPA 回退
+│   ├── main.py                # 接口定义、文档解析、大模型接口、生产静态托管与 SPA 回退
+│   ├── llm.py                 # 第四阶段：大模型引擎（httpx /chat/completions + 防幻觉校验）
 │   ├── db.py                  # SQLite 建表与各模块读写（backend/data/competimind.db）
 │   ├── requirements.txt       # 后端依赖（纯 Python 轮子）
+│   ├── .env.example           # 第四阶段：大模型配置模板（复制为 .env 后填写密钥）
 │   └── .venv/                 # 虚拟环境（已加入 .gitignore，不提交）
 └── src/
     ├── main.tsx               # 应用挂载
@@ -103,7 +119,7 @@ CompetiMind/
     ├── config/site.ts         # 站点常量：品牌、导航、路线图
     ├── data/                  # 数据层：竞赛目录(84)、选项与映射、六大模块、FAQ
     ├── lib/                   # 推荐引擎、规划引擎、日历工具、日期工具、本地存储、智能体接口、解析/合规/顾问规则引擎、档案与项目规则
-    ├── hooks/                 # 持久化状态、备赛计划、规划与日历数据层、备赛助手数据层、档案与项目数据层
+    ├── hooks/                 # 持久化状态、备赛计划、规划与日历数据层、备赛助手数据层、档案与项目数据层、拖拽上传 hook
     ├── components/
     │   ├── ui/                # 通用原语：Button、Badge、Dialog、SectionHeading
     │   ├── layout/            # 导航栏、侧边栏（桌面端固定）、页脚、两种布局
@@ -139,8 +155,8 @@ CompetiMind/
 
 ## AI 竞赛规划 + 竞赛日历（模块 2.2）
 
-- **规划**：读取「我的备赛计划」与「学生画像」，按目标完成日期（用户自定义）、每周投入与当前基础，由规则引擎生成四阶段任务清单（前期准备与选题 → 核心方案与实现 → 成果打磨与文档 → 答辩演练与提交检查），支持改状态、改日期、删除、新增，持久化到 localStorage。
-- **生成器接口**：`PlanGenerator` 统一签名，第四阶段接入大模型时可直接替换规则引擎。
+- **规划**：读取「我的备赛计划」与「学生画像」，按目标完成日期（用户自定义）、每周投入与当前基础，生成四阶段任务清单（前期准备与选题 → 核心方案与实现 → 成果打磨与文档 → 答辩演练与提交检查），支持改状态、改日期、删除、新增，持久化到 localStorage。
+- **生成器接口**：`PlanGenerator` 统一签名；第四阶段已实现双引擎——已配置密钥时调用 `/api/ai/generate-plan`（结果标记「大模型生成」），未配置或失败时自动降级规则引擎。
 - **日历**：月历 + 近期节点清单双视图联动；节点来源标注为规划同步 / 用户自定义 / 脱敏示例；支持筛选、勾选完成（与规划任务双向同步）、自定义节点增删改与导出 `.ics`。
 - **时间口径**：所有日期均为用户自定义或规划建议日期，平台不录入、不推测主办方官方报名或比赛时间。
 
@@ -148,10 +164,10 @@ CompetiMind/
 
 定位为「多智能体协作工作台」，而非普通 AI 聊天框。三个智能体共享同一份本地数据，并统一通过异步 `AgentProvider` 接口调用：
 
-- **文档解析 Agent**：粘贴通知文本或上传 `.pdf` / `.docx` / `.txt` / `.md`（`.pdf` / `.docx` 由第三阶段后端提取文本并提示页数/字数），也可一键加载 2 份脱敏虚构示例通知；分步执行轨迹 + 8 个字段的结构化解析报告，每项结果附原文摘录与段落序号，可在「原文溯源」中高亮定位；通知未提及的字段固定显示「原文未明确提及，请人工核实」。
+- **文档解析 Agent**：粘贴通知文本或上传 `.pdf` / `.docx` / `.txt` / `.md`（`.pdf` / `.docx` 由第三阶段后端提取文本并提示页数/字数），也可直接把文件**拖拽**到输入框；可一键加载 2 份脱敏虚构示例通知；分步执行轨迹 + 8 个字段的结构化解析报告，每项结果附原文摘录与段落序号，可在「原文溯源」中高亮定位；通知未提及的字段固定显示「原文未明确提及，请人工核实」。
 - **作品评估 Agent**：竞赛要求基准与作品说明书双栏对照（两侧均支持上传 `.pdf` / `.docx` / `.txt` / `.md`），逐项输出合规诊断（符合 / 部分符合 / 缺失 + 完成度进度条），每条含原文依据与修改建议；可一键将缺失/待完善项生成修改任务加入备赛规划。页面标注「本检查为辅助核查工具，不代表官方评审结论」。
 - **备赛顾问 Agent**：自动感知学生画像、备赛计划与已解析通知，提供 5 个快捷提问卡片与自由提问，返回结构化分点建议并标注参考依据。
-- **接口预留**：本阶段为可解释的本地规则解析引擎（`src/lib/agent.ts`），第四阶段接入真实大模型 API 时页面 UI 无需改动。
+- **双引擎（第四阶段）**：`src/lib/agent.ts` 的 `getAgentProvider()` 返回双引擎实现——后端在线且 `llmConfigured === true` 时优先调用 `/api/ai/*` 真实大模型（结果标记 `generator: 'llm'`）；后端离线、未配置密钥、请求失败或超时时自动无缝降级回本地规则引擎（`generator: 'rule'`），并在结果卡片上给出温和提示，演示永不崩溃。
 - **持久化**：解析历史、检查记录、对话记录保存在本机浏览器，并在后端在线时自动同步到 SQLite，支持清空。
 
 ## 个人竞赛档案 + 竞赛项目管理（模块 2.4）
@@ -203,5 +219,7 @@ CompetiMind/
 | python-multipart | 文件上传解析 | Apache-2.0 |
 | pypdf | PDF 文本提取 | BSD-3-Clause |
 | python-docx | Word 文本提取 | MIT |
+| httpx | 第四阶段：调用 OpenAI 兼容大模型接口 | BSD-3-Clause |
+| python-dotenv | 第四阶段：加载 `backend/.env` 配置 | BSD-3-Clause |
 
 未直接复制任何第三方项目源码；后续如引入开源组件，需先核对许可证并记录在本文档。

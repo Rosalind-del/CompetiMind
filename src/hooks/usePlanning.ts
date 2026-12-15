@@ -4,7 +4,7 @@ import { EMPTY_PROFILE } from '@/data/options'
 import { SAMPLE_PLAN_PARAMS } from '@/data/samplePlan'
 import { nodeTypeForTask } from '@/lib/calendar'
 import { addDays, getTodayISO } from '@/lib/date'
-import { createTaskId, generateStagePlan } from '@/lib/planning'
+import { createTaskId, generateStagePlan, ruleBasedPlanGenerator } from '@/lib/planning'
 import { STORAGE_KEYS } from '@/lib/storage'
 import type {
   CalendarNode,
@@ -301,14 +301,18 @@ export function usePlanning() {
       if (nextPlans[competition.id]) continue
 
       const targetDate = addDays(today, param.days)
-      const tasks = await generateStagePlan({
-        competition,
-        profile,
-        targetDate,
-        weeklyHours: param.weeklyHours,
-        level: param.level,
-        today,
-      })
+      // 脱敏示例固定使用规则引擎，保证示例数据确定、可复现（不触发大模型调用）
+      const tasks = await generateStagePlan(
+        {
+          competition,
+          profile,
+          targetDate,
+          weeklyHours: param.weeklyHours,
+          level: param.level,
+          today,
+        },
+        ruleBasedPlanGenerator,
+      )
 
       nextPlans[competition.id] = {
         competitionId: competition.id,

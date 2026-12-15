@@ -113,10 +113,10 @@ export function Sidebar({
           <BackendStatusBadge />
           <div className="rounded-lg bg-slate-50 p-3">
             <p className="text-xs font-medium text-slate-700">
-              第三阶段已完成
+              第四阶段已完成
             </p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              前后端与文档解析已打通：数据同步到 SQLite，支持 .pdf / .docx 提取；后端未启动时自动离线。
+              多智能体大模型已接入：配置 backend/.env 后智能体走真实大模型，未配置或失败时自动降级规则引擎。
             </p>
           </div>
         </div>

@@ -1,5 +1,5 @@
 /**
- * 第三阶段：前端 API 客户端 + 持久化同步层。
+ * 第三/四阶段：前端 API 客户端 + 持久化同步层。
  *
  * 设计目标：
  * 1. 进入应用时探测 /api/health：
@@ -8,6 +8,8 @@
  * 2. 后续所有增删改仍先写 localStorage（保证离线可用与即时响应），
  *    再通过防抖把对应模块（section）整体同步到后端 SQLite。
  * 3. 提供 PDF / Word 文档解析接口调用（POST /api/documents/extract）。
+ * 4. 第四阶段：提供 4 个多智能体大模型接口调用（POST /api/ai/*），
+ *    并缓存 /api/health 中的 llmConfigured / llmModel 状态，供双引擎自动降级判断。
  */
 
 import { useSyncExternalStore } from 'react'
@@ -18,10 +20,20 @@ import {
   STORAGE_KEYS,
   writeStorage,
 } from '@/lib/storage'
+import type {
+  AdvisorSection,
+  ComplianceStatus,
+  ComplianceSummary,
+  NoticeEvidence,
+  NoticeFieldKey,
+  PlanStageKey,
+} from '@/types'
 
 const API_BASE = '/api'
 const HEALTH_TIMEOUT_MS = 2500
 const REQUEST_TIMEOUT_MS = 15000
+/** 大模型接口超时需大于后端 LLM_TIMEOUT_SECONDS（默认 45s），避免前端先于后端放弃 */
+const AI_TIMEOUT_MS = 60000
 const SYNC_DEBOUNCE_MS = 700
 
 /* ------------------------------------------------------------------ */
@@ -42,6 +54,10 @@ export interface HealthInfo {
   textSupported: boolean
   maxUploadMB: number
   llmConfigured: boolean
+  /** 第四阶段：当前大模型名称（如 deepseek-chat） */
+  llmModel?: string
+  /** 第四阶段：大模型接口域名（仅域名，如 api.deepseek.com） */
+  llmBaseUrlHost?: string
   serverTime: string
 }
 
@@ -78,6 +94,34 @@ export function getBackendHealth(): HealthInfo | null {
 /** 订阅后端连接状态（'checking' | 'online' | 'offline'） */
 export function useBackendStatus(): BackendStatus {
   return useSyncExternalStore(subscribeBackend, getBackendStatus, getBackendStatus)
+}
+
+/* ------------------------------------------------------------------ */
+/* 第四阶段：大模型状态（缓存自 /api/health）                          */
+/* ------------------------------------------------------------------ */
+
+/** 后端在线且已配置非空 LLM_API_KEY 时为 true */
+export function isLlmReady(): boolean {
+  return status === 'online' && Boolean(health?.llmConfigured)
+}
+
+/** 当前大模型名称（未配置或离线时为 null） */
+export function getLlmModel(): string | null {
+  return isLlmReady() ? (health?.llmModel ?? null) : null
+}
+
+/** 订阅大模型是否就绪（用于徽标与结果卡片提示） */
+export function useLlmReady(): boolean {
+  const backendStatus = useBackendStatus()
+  return backendStatus === 'online' && Boolean(health?.llmConfigured)
+}
+
+/** 订阅当前大模型名称 */
+export function useLlmModel(): string | null {
+  const backendStatus = useBackendStatus()
+  return backendStatus === 'online' && health?.llmConfigured
+    ? (health?.llmModel ?? null)
+    : null
 }
 
 /* ------------------------------------------------------------------ */
@@ -392,4 +436,205 @@ export async function extractDocument(file: File): Promise<ExtractResult> {
     throw new Error(await readErrorDetail(response))
   }
   return (await response.json()) as ExtractResult
+}
+
+/* ------------------------------------------------------------------ */
+/* 第四阶段：多智能体大模型接口（/api/ai/*）                           */
+/* ------------------------------------------------------------------ */
+
+/** 大模型不可用（未配置密钥 / 离线 / 超时 / 接口异常）时抛出，供上层降级 */
+export class AiUnavailableError extends Error {
+  readonly code: string
+
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'AiUnavailableError'
+    this.code = code
+  }
+}
+
+async function readAiError(response: Response): Promise<AiUnavailableError> {
+  try {
+    const body = (await response.json()) as {
+      error?: { code?: string; message?: string }
+      detail?: unknown
+    }
+    const code = body?.error?.code ?? `http_${response.status}`
+    const message =
+      body?.error?.message ??
+      (typeof body?.detail === 'string' ? body.detail : `大模型接口请求失败（HTTP ${response.status}）`)
+    return new AiUnavailableError(code, message)
+  } catch {
+    return new AiUnavailableError(
+      `http_${response.status}`,
+      `大模型接口请求失败（HTTP ${response.status}）`,
+    )
+  }
+}
+
+async function postAi<T>(path: string, body: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await request(
+      path,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      AI_TIMEOUT_MS,
+    )
+  } catch {
+    // 网络不可达或前端超时：标记离线并交给上层降级
+    if (status === 'online') setStatus('offline')
+    throw new AiUnavailableError('offline', '无法连接后端大模型接口，已自动降级为规则引擎。')
+  }
+
+  if (!response.ok) throw await readAiError(response)
+
+  const data = (await response.json()) as T & { ok?: boolean }
+  if (data && typeof data === 'object' && data.ok === false) {
+    throw new AiUnavailableError('llm_error', '大模型接口返回失败结果。')
+  }
+  return data
+}
+
+/* ---- 智能体 1：文档解析 ---- */
+
+export interface AiNoticeField {
+  key: NoticeFieldKey
+  label: string
+  items: string[]
+  found: boolean
+  evidence: NoticeEvidence[]
+  missingHint: string
+}
+
+export interface AiParseNoticeResult {
+  generator: 'llm'
+  model: string
+  title: string
+  paragraphs: string[]
+  fields: AiNoticeField[]
+  warnings: string[]
+}
+
+/** POST /api/ai/parse-notice */
+export async function aiParseNotice(
+  text: string,
+  isSample = false,
+): Promise<AiParseNoticeResult> {
+  return await postAi<AiParseNoticeResult>('/ai/parse-notice', { text, isSample })
+}
+
+/* ---- 智能体 2：作品评估 ---- */
+
+export interface AiComplianceItem {
+  id: string
+  dimension: string
+  status: ComplianceStatus
+  requirement: string
+  basis: NoticeEvidence[]
+  matched: string[]
+  suggestion: string
+}
+
+export interface AiComplianceResult {
+  generator: 'llm'
+  model: string
+  items: AiComplianceItem[]
+  skipped: string[]
+  summary: ComplianceSummary
+  warnings: string[]
+}
+
+export interface AiComplianceNoticePayload {
+  title: string
+  paragraphs: string[]
+  fields: {
+    key: string
+    label: string
+    items: string[]
+    found: boolean
+    evidence: NoticeEvidence[]
+  }[]
+}
+
+/** POST /api/ai/check-compliance */
+export async function aiCheckCompliance(
+  notice: AiComplianceNoticePayload,
+  workText: string,
+  workTitle: string,
+): Promise<AiComplianceResult> {
+  return await postAi<AiComplianceResult>('/ai/check-compliance', {
+    notice,
+    workText,
+    workTitle,
+  })
+}
+
+/* ---- 智能体 3：备赛顾问 ---- */
+
+export interface AiAdvisorResult {
+  generator: 'llm'
+  model: string
+  sections: AdvisorSection[]
+  basis: string[]
+  warnings: string[]
+}
+
+/** POST /api/ai/advisor */
+export async function aiAskAdvisor(
+  question: string,
+  context: unknown,
+): Promise<AiAdvisorResult> {
+  return await postAi<AiAdvisorResult>('/ai/advisor', { question, context })
+}
+
+/* ---- 智能体 4：项目规划 ---- */
+
+export interface AiPlanTask {
+  stage: PlanStageKey
+  title: string
+  detail: string
+  dueDate: string
+}
+
+export interface AiPlanResult {
+  generator: 'llm'
+  model: string
+  tasks: AiPlanTask[]
+  warnings: string[]
+}
+
+export interface AiPlanPayload {
+  competition: {
+    name: string
+    category: string
+    disciplines: string[]
+    featured?: {
+      group: string
+      teamShape: string
+      prepPoints: string[]
+      skills: string[]
+      weeklyHours: [number, number]
+    }
+  }
+  profile: {
+    majorName: string
+    major: string
+    grade: string
+    skills: string[]
+    interests: string[]
+    weeklyHours: number
+  }
+  targetDate: string
+  weeklyHours: number
+  level: string
+  today: string
+}
+
+/** POST /api/ai/generate-plan */
+export async function aiGeneratePlan(payload: AiPlanPayload): Promise<AiPlanResult> {
+  return await postAi<AiPlanResult>('/ai/generate-plan', payload)
 }

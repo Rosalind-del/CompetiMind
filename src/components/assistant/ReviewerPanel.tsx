@@ -17,6 +17,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { SAMPLE_NOTICES, SAMPLE_NOTICE_NOTE, SAMPLE_WORKS, SAMPLE_WORK_NOTE } from '@/data/sampleNotices'
+import { useFileDrop } from '@/hooks/useFileDrop'
 import { CHECK_STEPS, getAgentProvider } from '@/lib/agent'
 import { COMPLIANCE_DISCLAIMER } from '@/lib/compliance'
 import { formatFullDate } from '@/lib/date'
@@ -157,6 +158,14 @@ export function ReviewerPanel({
     }
   }
 
+  /** 拖拽文件到输入区：拦截默认的「粘贴文件名」行为，改为上传并提取文本 */
+  const noticeDrop = useFileDrop((file) => {
+    void handleFile(file, 'notice')
+  })
+  const workDrop = useFileDrop((file) => {
+    void handleFile(file, 'work')
+  })
+
   const handleCheck = async () => {
     const work = workText.trim()
     if (work.length === 0) {
@@ -195,8 +204,9 @@ export function ReviewerPanel({
 
       onSaveCheck(report)
       setActiveCheckId(report.id)
+      const engine = report.generator === 'llm' ? '大模型生成' : '规则引擎生成'
       setMessage(
-        `检查完成：符合 ${report.summary.pass} 项 / 部分符合 ${report.summary.partial} 项 / 缺失 ${report.summary.missing} 项。`,
+        `检查完成（${engine}）：符合 ${report.summary.pass} 项 / 部分符合 ${report.summary.partial} 项 / 缺失 ${report.summary.missing} 项。${report.fallbackNote ? ` ${report.fallbackNote}` : ''}`,
       )
       setScrollTick((tick) => tick + 1)
     } finally {
@@ -255,17 +265,32 @@ export function ReviewerPanel({
             </div>
           ) : (
             <>
-              <textarea
-                value={noticeText}
-                onChange={(e) => {
-                  setNoticeText(e.target.value)
-                  setNoticeIsSample(false)
-                }}
-                rows={8}
-                placeholder="粘贴竞赛通知原文作为检查基准"
-                aria-label="竞赛要求基准文本"
-                className="mt-3 w-full rounded-xl border border-slate-300 p-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-brand-500"
-              />
+              <div {...noticeDrop.dropProps} className="relative mt-3">
+                <textarea
+                  value={noticeText}
+                  onChange={(e) => {
+                    setNoticeText(e.target.value)
+                    setNoticeIsSample(false)
+                  }}
+                  rows={8}
+                  placeholder="粘贴竞赛通知原文作为检查基准；也可以直接把 .pdf / .docx / .txt / .md 文件拖进来"
+                  aria-label="竞赛要求基准文本"
+                  className={cn(
+                    'w-full rounded-xl border p-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-brand-500',
+                    noticeDrop.dragging
+                      ? 'border-brand-500 bg-brand-50/40'
+                      : 'border-slate-300',
+                  )}
+                />
+                {noticeDrop.dragging && (
+                  <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-xl border-2 border-dashed border-brand-500 bg-brand-50/85">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-brand-700">
+                      <FileUp className="h-4 w-4" />
+                      松开鼠标即可上传并提取文本
+                    </p>
+                  </div>
+                )}
+              </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <input
                   ref={noticeFileRef}
@@ -322,17 +347,32 @@ export function ReviewerPanel({
             {workIsSample && <Badge variant="warning">脱敏虚构示例</Badge>}
           </div>
 
-          <textarea
-            value={workText}
-            onChange={(e) => {
-              setWorkText(e.target.value)
-              setWorkIsSample(false)
-            }}
-            rows={8}
-            placeholder="粘贴作品说明书全文（建议包含作品名称、选题方向、团队分工、作品形式、方案概述、原创性声明等）"
-            aria-label="作品说明书文本"
-            className="mt-3 w-full rounded-xl border border-slate-300 p-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-brand-500"
-          />
+          <div {...workDrop.dropProps} className="relative mt-3">
+            <textarea
+              value={workText}
+              onChange={(e) => {
+                setWorkText(e.target.value)
+                setWorkIsSample(false)
+              }}
+              rows={8}
+              placeholder="粘贴作品说明书全文（建议包含作品名称、选题方向、团队分工、作品形式、方案概述、原创性声明等）；也可以直接把文件拖进来"
+              aria-label="作品说明书文本"
+              className={cn(
+                'w-full rounded-xl border p-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-brand-500',
+                workDrop.dragging
+                  ? 'border-brand-500 bg-brand-50/40'
+                  : 'border-slate-300',
+              )}
+            />
+            {workDrop.dragging && (
+              <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-xl border-2 border-dashed border-brand-500 bg-brand-50/85">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-brand-700">
+                  <FileUp className="h-4 w-4" />
+                  松开鼠标即可上传并提取文本
+                </p>
+              </div>
+            )}
+          </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <input
@@ -444,13 +484,22 @@ export function ReviewerPanel({
                 {activeReport.isSample && (
                   <Badge variant="warning">脱敏虚构示例</Badge>
                 )}
-                <Badge variant="outline">规则核查</Badge>
+                <Badge
+                  variant={activeReport.generator === 'llm' ? 'default' : 'outline'}
+                >
+                  {activeReport.generator === 'llm' ? '大模型生成' : '规则引擎生成'}
+                </Badge>
               </div>
               <p className="mt-1 text-xs text-slate-500">
                 基准通知：{activeReport.noticeTitle} · 作品说明书：
                 {activeReport.workTitle} · 检查于{' '}
                 {formatFullDate(activeReport.createdAt.slice(0, 10))}
               </p>
+              {activeReport.fallbackNote && (
+                <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-800">
+                  {activeReport.fallbackNote}
+                </p>
+              )}
             </div>
           </div>
 

@@ -22,6 +22,7 @@ import {
   SAMPLE_NOTICES,
   SAMPLE_NOTICE_NOTE,
 } from '@/data/sampleNotices'
+import { useFileDrop } from '@/hooks/useFileDrop'
 import { getAgentProvider, PARSE_STEPS } from '@/lib/agent'
 import {
   FILE_ACCEPT,
@@ -134,6 +135,11 @@ export function ParserPanel({
     }
   }
 
+  /** 拖拽文件到输入区：拦截默认的「粘贴文件名」行为，改为上传并提取文本 */
+  const { dragging, dropProps } = useFileDrop((file) => {
+    void handleFileChange(file)
+  })
+
   const handleParse = async () => {
     const trimmed = text.trim()
     if (trimmed.length === 0) {
@@ -155,8 +161,9 @@ export function ParserPanel({
       onSaveNotice(result)
       setActiveId(result.id)
       const stats = countFoundFields(result.fields)
+      const engine = result.generator === 'llm' ? '大模型生成' : '规则引擎生成'
       setMessage(
-        `解析完成：${stats.found}/${stats.total} 个字段有原文依据；未提及的字段已标注「${MISSING_HINT}」。`,
+        `解析完成（${engine}）：${stats.found}/${stats.total} 个字段有原文依据；未提及的字段已标注「${MISSING_HINT}」。${result.fallbackNote ? ` ${result.fallbackNote}` : ''}`,
       )
       setScrollTick((tick) => tick + 1)
     } finally {
@@ -179,17 +186,30 @@ export function ParserPanel({
           {isSample && <Badge variant="warning">脱敏虚构示例</Badge>}
         </div>
 
-        <textarea
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value)
-            setIsSample(false)
-          }}
-          rows={10}
-          placeholder="在此粘贴竞赛通知全文（建议保留标题、分条编号与落款，便于溯源定位）"
-          aria-label="竞赛通知文本"
-          className="mt-3 w-full rounded-xl border border-slate-300 p-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-brand-500"
-        />
+        <div {...dropProps} className="relative mt-3">
+          <textarea
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value)
+              setIsSample(false)
+            }}
+            rows={10}
+            placeholder="在此粘贴竞赛通知全文（建议保留标题、分条编号与落款，便于溯源定位）；也可以直接把 .pdf / .docx / .txt / .md 文件拖进来"
+            aria-label="竞赛通知文本"
+            className={cn(
+              'w-full rounded-xl border p-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-brand-500',
+              dragging ? 'border-brand-500 bg-brand-50/40' : 'border-slate-300',
+            )}
+          />
+          {dragging && (
+            <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-xl border-2 border-dashed border-brand-500 bg-brand-50/85">
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-brand-700">
+                <FileUp className="h-4 w-4" />
+                松开鼠标即可上传并提取文本（.pdf / .docx / .txt / .md）
+              </p>
+            </div>
+          )}
+        </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <input
@@ -259,6 +279,7 @@ export function ParserPanel({
           <span>
             {SAMPLE_NOTICE_NOTE}
             {UNSUPPORTED_FILE_NOTE}
+            也可以直接把文件拖拽到上方输入框。
           </span>
         </p>
 
@@ -304,8 +325,8 @@ export function ParserPanel({
                 {active.isSample && (
                   <Badge variant="warning">脱敏虚构示例</Badge>
                 )}
-                <Badge variant="outline">
-                  {active.generator === 'rule' ? '规则解析引擎' : '大模型'}
+                <Badge variant={active.generator === 'llm' ? 'default' : 'outline'}>
+                  {active.generator === 'llm' ? '大模型生成' : '规则引擎生成'}
                 </Badge>
               </div>
               <p className="mt-1 text-xs text-slate-500">
@@ -314,6 +335,11 @@ export function ParserPanel({
                 {countFoundFields(active.fields).found}/
                 {countFoundFields(active.fields).total}
               </p>
+              {active.fallbackNote && (
+                <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-800">
+                  {active.fallbackNote}
+                </p>
+              )}
             </div>
             <Button
               type="button"
