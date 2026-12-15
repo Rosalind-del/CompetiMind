@@ -663,4 +663,51 @@
 1. 选择云平台完成公网部署，配置 `PORT` / `LLM_API_KEY` 环境变量并做一次公网冒烟验证；
 2. 实测真实大模型的解析与合规检查质量，整理作品演示脚本与参赛材料（设计协作记录以本文件为素材）。
 
+---
+
+## 2026-12-15 · 第六阶段（部署准备：Docker 多阶段构建 + 推送前安全体检）
+
+开始前工作区位于第五阶段提交 `e021a15`。本轮目标：让项目可被 Render 等任意支持 Docker 的云平台一键构建，并在推送 GitHub 前 100% 确认不会泄露密钥。
+
+### 1. 新增 `Dockerfile`（根目录，多阶段构建）
+
+| 阶段 | 基础镜像 | 关键动作 |
+| --- | --- | --- |
+| 构建前端 | `node:22-alpine` | 先复制 `package.json` / `package-lock.json` 执行 `npm ci`（利用层缓存），再复制前端源码与构建配置执行 `npm run build`，产物为 `/frontend/dist/` |
+| 运行服务 | `python:3.12-slim` | `WORKDIR /app`；复制 `backend/requirements.txt` 执行 `pip install --no-cache-dir -r requirements.txt`；复制后端代码到 `/app/backend`、第一阶段产物到 `/app/dist/` |
+
+- 路径关系与 `backend/main.py` 一致：`BASE_DIR = /app/backend`、`ROOT_DIR = /app`、`DIST_DIR = ROOT_DIR / "dist" = /app/dist`，`if DIST_DIR.is_dir()` 的静态托管与 SPA 回退在容器内自动生效。
+- 容器启动：`WORKDIR /app/backend`，`CMD ["python", "main.py"]`；`main.py` 以 `uvicorn.run(app, host="0.0.0.0", port=PORT)` 启动，`PORT` 默认 8000，由云平台注入覆盖；`EXPOSE 8000` 仅为文档性声明。
+- 未安装 puppeteer、未修改任何前端依赖或业务代码。
+
+### 2. 新增 `.dockerignore`（根目录）
+
+排除 `node_modules`、`dist`、`dist-ssr`、`.git`、`.gitignore`、`backend/.venv`、`backend/.env`、`backend/data/*.db(.db-shm/.db-wal)`、`backend/**/__pycache__`、`*.pyc`、`*.log`、`.vscode`、`.idea`、`.DS_Store` 以及 Dockerfile 自身。
+
+作用：构建上下文不含本地依赖与构建产物（镜像可复现、体积可控），**尤其保证 `backend/.env` 中的 API Key 不会进入镜像层**。后端密钥改为在云平台以环境变量注入（`llm.py` 的 `load_dotenv(..., override=False)` 使系统环境变量优先）。
+
+### 3. 推送 GitHub 前安全体检（只读检查）
+
+| 检查命令 | 结果 |
+| --- | --- |
+| `git status --short` | 仅显示 `?? .dockerignore`、`?? Dockerfile`，工作区无其他改动 |
+| `git ls-files -- backend/.env` | 空（未跟踪） |
+| `git ls-files -- backend/.venv` | 空（未跟踪） |
+| `git ls-files -- 'backend/data/*.db' ...` | 空（未跟踪） |
+| `git ls-files -- node_modules` | 空（未跟踪） |
+| `git ls-files -- dist` | 空（未跟踪） |
+| `git ls-files`（全量核对） | 仅含源码、配置、`README.md`、`docs/DEVLOG.md`、`package-lock.json` 与 `backend/.env.example`（模板无真实密钥） |
+
+结论：`.gitignore` 规则有效，敏感文件均未被跟踪；本轮**未读取、未打印 `backend/.env` 内容**，未运行任何可能泄露环境变量的命令。
+
+### 4. 文档与提交
+
+- `README.md` 新增「云端部署（Render / Docker）」：镜像构建逻辑、Render Web Service 操作步骤（`Runtime = Docker`、`Health Check = /api/health`、`PORT` 自动注入、可选 AI 环境变量）、本地 `docker build` / `docker run` 命令，并注明默认容器文件系统临时、SQLite 需挂载 Persistent Disk 才能持久化。
+- 本轮完成后做一次 Git 提交，包含 `Dockerfile`、`.dockerignore`、`README.md` 与本文件。
+
+### 5. 下一步
+
+1. 在 Render 创建 Web Service 完成公网部署，配置 `LLM_API_KEY` 并做公网冒烟验证；
+2. 实测真实大模型解析与合规检查质量，整理作品演示脚本与参赛材料。
+
 

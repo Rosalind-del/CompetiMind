@@ -91,6 +91,37 @@ npm run build
 npm run lint
 ```
 
+## 云端部署（Render / Docker）（第六阶段）
+
+项目根目录提供多阶段 `Dockerfile`，单镜像、单端口跑完整站点：
+
+- 第一阶段 `node:22-alpine`：`npm ci` → `npm run build` 生成前端 `dist/`；
+- 第二阶段 `python:3.12-slim`：安装 `backend/requirements.txt`，后端代码置于 `/app/backend`、前端产物置于 `/app/dist`（与 `DIST_DIR = ROOT_DIR / "dist"` 一致）；
+- 容器启动后执行 `python main.py`，读取环境变量 `PORT`（默认 8000）、监听 `0.0.0.0`，由 FastAPI 同时托管 API 与前端（含 SPA 回退）。
+
+`.dockerignore` 已排除 `backend/.env`、`.venv`、`data/*.db`、`node_modules`、`dist` 与 `.git`，**镜像内不含任何密钥**；密钥一律通过环境变量注入（`llm.py` 使用 `load_dotenv(..., override=False)`，系统环境变量优先）。
+
+### Render 部署步骤
+
+1. 新建 **Web Service**，连接本仓库；Runtime 选择 **Docker**，Branch 选主分支，其余构建命令留空（由 Dockerfile 接管）。
+2. Health Check Path 填 `/api/health`；`PORT` 由 Render 自动注入，无需手动配置。
+3. 在 Environment 中添加可选变量：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_TIMEOUT_SECONDS`、`AI_RATE_LIMIT_PER_MIN`。不配也能完整演示（自动降级本地规则引擎）。
+4. 部署完成后访问服务地址：`/` 首页、`/app` 工作台、`/docs` 接口文档。
+
+> 注意：默认容器文件系统是临时的，SQLite 数据（`backend/data/competimind.db`）会在重启/重新部署后丢失；需要持久化请在 Render 挂载 Persistent Disk，或改用外部数据库。
+
+### 本地用 Docker 验证
+
+```bash
+docker build -t competimind .
+docker run --rm -p 8000:8000 \
+  -e LLM_API_KEY=你的密钥 \
+  competimind
+# 浏览器访问 http://127.0.0.1:8000/ 与 /api/health
+```
+
+推送 GitHub 前可用 `git ls-files` 复核敏感文件未被跟踪（详见 `docs/DEVLOG.md` 第六阶段记录）。
+
 ## 后端接口（第三 / 四阶段）
 
 | 方法与路径 | 说明 |

@@ -1,0 +1,31 @@
+# ---- 本地依赖与构建产物（由 Dockerfile 内重新生成）----
+node_modules
+dist
+dist-ssr
+
+# ---- 版本控制元数据 ----
+.git
+.gitignore
+
+# ---- 后端敏感文件 / 本地环境（严禁进入镜像）----
+backend/.venv
+backend/.env
+backend/data/*.db
+backend/data/*.db-shm
+backend/data/*.db-wal
+backend/__pycache__
+backend/**/__pycache__
+*.pyc
+
+# ---- 日志 ----
+*.log
+logs
+
+# ---- 编辑器与系统文件 ----
+.vscode
+.idea
+.DS_Store
+
+# ---- Docker 自身文件 ----
+Dockerfile
+.dockerignore
