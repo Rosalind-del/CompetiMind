@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+/* 设计令牌：蓝紫主色调（科技感 / 智能化） */
+@theme {
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-200: #c7d2fe;
+  --color-brand-300: #a5b4fc;
+  --color-brand-400: #818cf8;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+  --color-brand-800: #3730a3;
+  --color-brand-900: #312e81;
+  --color-brand-950: #1e1b4b;
+
+  --font-sans:
+    'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui,
+    -apple-system, 'Segoe UI', sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-slate-50);
+    color: var(--color-slate-900);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 键盘可访问性：统一焦点环 */
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+}
+
+/* 品牌渐变工具类，供首页与品牌区复用 */
+@utility text-brand-gradient {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-brand-600) 0%,
+    var(--color-violet-600) 55%,
+    var(--color-fuchsia-500) 100%
+  );
+  background-clip: text;
+  color: transparent;
+}
+
+@utility bg-brand-gradient {
+  background-image: linear-gradient(
+    120deg,
+    var(--color-brand-600) 0%,
+    var(--color-violet-600) 100%
+  );
+}
+
+@utility bg-hero-mesh {
+  background-image:
+    radial-gradient(60rem 32rem at 12% -10%, rgba(99, 102, 241, 0.18), transparent 60%),
+    radial-gradient(48rem 30rem at 92% 0%, rgba(168, 85, 247, 0.16), transparent 60%),
+    linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}

@@ -1,0 +1,58 @@
+import { useEffect } from 'react'
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { AppLayout } from '@/components/layout/AppLayout'
+import { PublicLayout } from '@/components/layout/PublicLayout'
+import { MODULES } from '@/data/modules'
+import AppOverviewPage from '@/pages/app/AppOverviewPage'
+import ModulePage from '@/pages/app/ModulePage'
+import HomePage from '@/pages/HomePage'
+import NotFoundPage from '@/pages/NotFoundPage'
+
+/** 路由切换时的滚动行为：默认回到顶部，带锚点时滚动到目标区块 */
+function ScrollManager() {
+  const { pathname, hash } = useLocation()
+
+  useEffect(() => {
+    if (hash) {
+      const target = document.querySelector(hash)
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth' })
+        return
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+  }, [pathname, hash])
+
+  return null
+}
+
+/**
+ * 路由表：
+ * - 公共布局：首页、404
+ * - 工作台布局：概览 + 六大模块骨架页
+ */
+export default function App() {
+  return (
+    <BrowserRouter>
+      <ScrollManager />
+      <Routes>
+        <Route element={<PublicLayout />}>
+          <Route path="/" element={<HomePage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+
+        <Route path="/app" element={<AppLayout />}>
+          <Route index element={<AppOverviewPage />} />
+          {MODULES.map((m) => (
+            <Route
+              key={m.id}
+              path={m.id}
+              element={<ModulePage moduleId={m.id} />}
+            />
+          ))}
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  )
+}
