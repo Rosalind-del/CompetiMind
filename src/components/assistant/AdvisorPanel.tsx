@@ -7,7 +7,7 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,6 +44,16 @@ export function AdvisorPanel({
 }: AdvisorPanelProps) {
   const [input, setInput] = useState('')
   const [running, setRunning] = useState(false)
+  /** 新回答落库后，需要滚动到最新一轮提问的起点 */
+  const pendingScrollRef = useRef(false)
+  const turnRef = useRef<HTMLLIElement | null>(null)
+
+  // messages 更新说明新的一问一答已经渲染，此时再滚动才能定位到正确位置
+  useEffect(() => {
+    if (!pendingScrollRef.current) return
+    pendingScrollRef.current = false
+    turnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [messages])
 
   const context = useMemo<AdvisorContext>(
     () => ({ profile, plans, notices, today }),
@@ -56,6 +66,14 @@ export function AdvisorPanel({
     profile.interests.length > 0
 
   const latestNotice = notices[0] ?? null
+
+  /** 最新一轮「提问 + 回答」中用户提问的下标，作为平滑滚动的起点 */
+  const latestTurnStart = useMemo(() => {
+    for (let i = messages.length - 2; i >= 0; i -= 1) {
+      if (messages[i].role === 'user' && messages[i + 1]?.role === 'assistant') return i
+    }
+    return Math.max(0, messages.length - 1)
+  }, [messages])
 
   const handleAsk = async (question: string) => {
     const trimmed = question.trim()
@@ -79,6 +97,7 @@ export function AdvisorPanel({
         createdAt: new Date().toISOString(),
         generator: provider.id,
       }
+      pendingScrollRef.current = true
       onAppendMessages([userMessage, reply])
       setInput('')
     } finally {
@@ -144,7 +163,7 @@ export function AdvisorPanel({
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <h3 className="text-base font-semibold text-slate-900">快捷提问</h3>
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
-          点击卡片即可提问，也可以在下方自由输入问题。
+          点击卡片即可提问，也可以在对话记录下方自由输入问题。
         </p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {QUICK_QUESTIONS.map((item) => (
@@ -164,28 +183,6 @@ export function AdvisorPanel({
             </button>
           ))}
         </div>
-
-        {/* 自由输入 */}
-        <form
-          className="mt-4 flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void handleAsk(input)
-          }}
-        >
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="输入你的问题，例如：现在该先做哪一步？"
-            aria-label="向备赛顾问提问"
-            className="h-10 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-500"
-          />
-          <Button type="submit" disabled={running || input.trim().length === 0}>
-            <Send className="h-4 w-4" />
-            {running ? '生成中…' : '提问'}
-          </Button>
-        </form>
       </section>
 
       {/* 对话记录 */}
@@ -207,13 +204,17 @@ export function AdvisorPanel({
               还没有对话记录
             </p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              点击上方快捷提问卡片，或输入你的问题。对话记录保存在本机浏览器。
+              点击上方快捷提问卡片，或在下方输入你的问题。对话记录保存在本机浏览器。
             </p>
           </div>
         ) : (
           <ul className="mt-4 space-y-4">
-            {messages.map((message) => (
-              <li key={message.id}>
+            {messages.map((message, index) => (
+              <li
+                key={message.id}
+                ref={index === latestTurnStart ? turnRef : undefined}
+                className="scroll-mt-20"
+              >
                 {message.role === 'user' ? (
                   <div className="flex justify-end">
                     <div className="max-w-[85%] rounded-2xl bg-brand-50 px-3.5 py-2.5">
@@ -286,6 +287,28 @@ export function AdvisorPanel({
             ))}
           </ul>
         )}
+
+        {/* 自由输入：放在对话记录底部，方便看完回答后直接追问 */}
+        <form
+          className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void handleAsk(input)
+          }}
+        >
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="继续追问，例如：现在该先做哪一步？"
+            aria-label="向备赛顾问提问"
+            className="h-10 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-500"
+          />
+          <Button type="submit" disabled={running || input.trim().length === 0}>
+            <Send className="h-4 w-4" />
+            {running ? '生成中…' : '提问'}
+          </Button>
+        </form>
       </section>
     </div>
   )

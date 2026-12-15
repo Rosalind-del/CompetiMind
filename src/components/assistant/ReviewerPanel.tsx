@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowDown,
   FileUp,
   Quote,
   ShieldAlert,
@@ -7,7 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AgentTrace } from '@/components/assistant/AgentTrace'
 import {
   TaskImportPanel,
@@ -89,6 +90,15 @@ export function ReviewerPanel({
   const [activeCheckId, setActiveCheckId] = useState<string | null>(null)
   const noticeFileRef = useRef<HTMLInputElement>(null)
   const workFileRef = useRef<HTMLInputElement>(null)
+  /** 执行轨迹 + 诊断报告的滚动锚点 */
+  const resultRef = useRef<HTMLDivElement>(null)
+  const [scrollTick, setScrollTick] = useState(0)
+
+  // 等报告渲染完成后再滚动，scroll-mt-20 避免被工作台顶栏遮挡
+  useEffect(() => {
+    if (scrollTick === 0) return
+    resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [scrollTick])
 
   /** 基准通知：优先用带入/选中的历史通知，其次用手动粘贴的文本 */
   const baseNotice = useMemo(() => {
@@ -178,6 +188,7 @@ export function ReviewerPanel({
       setMessage(
         `检查完成：符合 ${report.summary.pass} 项 / 部分符合 ${report.summary.partial} 项 / 缺失 ${report.summary.missing} 项。`,
       )
+      setScrollTick((tick) => tick + 1)
     } finally {
       setRunning(false)
     }
@@ -382,11 +393,29 @@ export function ReviewerPanel({
       </div>
 
       {message && (
-        <p className="rounded-xl border border-brand-200 bg-brand-50/70 px-3 py-2 text-xs leading-relaxed text-brand-800">
-          {message}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-200 bg-brand-50/70 px-3 py-2">
+          <p className="text-xs leading-relaxed text-brand-800">{message}</p>
+          {activeReport && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                resultRef.current?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start',
+                })
+              }
+            >
+              查看诊断报告
+              <ArrowDown className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
       )}
 
+      {/* 执行轨迹 + 诊断报告：生成后自动滚动到此处 */}
+      <div ref={resultRef} className="space-y-6 scroll-mt-20">
       {steps.length > 0 && (
         <AgentTrace labels={CHECK_STEPS} done={steps} running={running} />
       )}
@@ -533,6 +562,7 @@ export function ReviewerPanel({
           </div>
         </section>
       )}
+      </div>
 
       {/* 检查历史 */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">

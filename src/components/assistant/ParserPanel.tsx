@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowRight,
   FileText,
   FileUp,
@@ -8,7 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AgentTrace } from '@/components/assistant/AgentTrace'
 import { SourceViewer } from '@/components/assistant/SourceViewer'
 import {
@@ -75,6 +76,15 @@ export function ParserPanel({
     paragraph: number | null
   } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  /** 执行轨迹 + 结果报告的滚动锚点 */
+  const resultRef = useRef<HTMLDivElement>(null)
+  const [scrollTick, setScrollTick] = useState(0)
+
+  // 等结果区域渲染完成后再滚动，scroll-mt-20 避免被工作台顶栏遮挡
+  useEffect(() => {
+    if (scrollTick === 0) return
+    resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [scrollTick])
 
   const active = useMemo(
     () => notices.find((item) => item.id === activeId) ?? notices[0] ?? null,
@@ -136,6 +146,7 @@ export function ParserPanel({
       setMessage(
         `解析完成：${stats.found}/${stats.total} 个字段有原文依据；未提及的字段已标注「${MISSING_HINT}」。`,
       )
+      setScrollTick((tick) => tick + 1)
     } finally {
       setRunning(false)
     }
@@ -239,12 +250,30 @@ export function ParserPanel({
         </p>
 
         {message && (
-          <p className="mt-3 rounded-xl border border-brand-200 bg-brand-50/70 px-3 py-2 text-xs leading-relaxed text-brand-800">
-            {message}
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-200 bg-brand-50/70 px-3 py-2">
+            <p className="text-xs leading-relaxed text-brand-800">{message}</p>
+            {active && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  resultRef.current?.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'start',
+                  })
+                }
+              >
+                查看解析结果
+                <ArrowDown className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </div>
         )}
       </section>
 
+      {/* 执行轨迹 + 解析结果：生成后自动滚动到此处 */}
+      <div ref={resultRef} className="space-y-6 scroll-mt-20">
       {/* 执行轨迹 */}
       {steps.length > 0 && (
         <AgentTrace labels={PARSE_STEPS} done={steps} running={running} />
@@ -347,6 +376,7 @@ export function ParserPanel({
           </div>
         </section>
       )}
+      </div>
 
       {/* 解析历史 */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
