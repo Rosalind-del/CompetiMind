@@ -242,6 +242,17 @@ function OverviewContent({
   const agentRecords = notices.length + checks.length + messages.length
   const advisorTurns = Math.ceil(messages.length / 2)
 
+  /** v1.2：首次访问（工作台全部数据为空）时展示轻量引导，有数据后自动隐藏 */
+  const isEmptyWorkspace =
+    notices.length === 0 &&
+    checks.length === 0 &&
+    messages.length === 0 &&
+    records.length === 0 &&
+    projects.length === 0 &&
+    Object.keys(plans).length === 0 &&
+    nodes.length === 0 &&
+    plan.count === 0
+
   const agentFlow = [
     {
       name: '1. 文档解析',
@@ -332,6 +343,22 @@ function OverviewContent({
             <p className="mt-3 text-xs leading-relaxed text-brand-100">
               {DEMO_DATA_NOTE}
             </p>
+
+            {isEmptyWorkspace && (
+              <p className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/30 bg-white/15 px-3 py-2 text-xs leading-relaxed text-white backdrop-blur-xs">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  首次访问？点此一键加载脱敏演示数据，或前往{' '}
+                  <Link
+                    to="/app/assistant"
+                    className="font-semibold underline underline-offset-2 hover:text-brand-50"
+                  >
+                    AI 备赛助手
+                  </Link>{' '}
+                  体验多智能体全自动接力。
+                </span>
+              </p>
+            )}
 
             {feedback && (
               <div

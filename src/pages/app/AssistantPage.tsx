@@ -9,6 +9,7 @@ import {
 import { useState } from 'react'
 import { AdvisorPanel } from '@/components/assistant/AdvisorPanel'
 import { ParserPanel } from '@/components/assistant/ParserPanel'
+import { PipelineRunner } from '@/components/assistant/PipelineRunner'
 import { ReviewerPanel } from '@/components/assistant/ReviewerPanel'
 import type { ImportItem } from '@/components/assistant/TaskImportPanel'
 import { Badge } from '@/components/ui/badge'
@@ -165,6 +166,19 @@ export default function AssistantPage() {
           所有解析与检查均为辅助工具：未提及的字段如实标注「原文未明确提及，请人工核实」，
           检查结论不代表官方评审结论；通知原文与作品说明书按「{engine.persistLabel}」保存。
         </p>
+
+        {/* v1.2：一键多智能体全自动接力（Auto-Pipeline） */}
+        <PipelineRunner
+          profile={profile}
+          plans={planList}
+          notices={notices}
+          today={today}
+          onSaveNotice={saveNotice}
+          onSaveCheck={saveCheck}
+          onAppendMessages={appendMessages}
+          onSwitchAgent={setActiveAgent}
+          onImportTasks={handleImportTasks}
+        />
 
         {/* 智能体切换：桌面端带接力箭头，点亮已完成状态 */}
         <div

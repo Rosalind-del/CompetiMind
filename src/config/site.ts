@@ -6,8 +6,8 @@ export const SITE = {
   slogan: '让竞赛选择更精准，让项目规划更高效，让每一次努力都有迹可循。',
   positioning:
     '面向大学生的 AI 竞赛服务平台，利用人工智能帮助大学生解决竞赛信息分散、选赛困难、备赛规划不清晰、竞赛过程难以管理等问题。',
-  version: '1.1.0',
-  stage: 'v1.1 · 多智能体全流程正式版',
+  version: '1.2.0',
+  stage: 'v1.2 · 多智能体正式版',
 } as const
 
 /** 顶部导航（首页锚点 + 工作台入口） */
@@ -58,7 +58,8 @@ export const ROADMAP = [
   {
     phase: '第六阶段',
     title: '部署与参赛材料',
-    status: '未开始',
-    summary: '部署上线，准备作品演示与比赛材料。',
+    status: '已完成',
+    summary:
+      '已完成公网 HTTPS 部署、多用户匿名空间隔离、同学内测反馈打磨与多智能体一键接力升级。',
   },
 ] as const
