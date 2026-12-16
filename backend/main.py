@@ -64,7 +64,7 @@ PORT = int(os.getenv("PORT", "8000") or 8000)
 app = FastAPI(
     title="CompetiMind API",
     description="竞智通后端：工作台数据持久化（SQLite）、PDF / Word 文档解析与多智能体大模型接口。",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 # 开发期允许前端开发服务器跨域访问（生产为同源托管，不受影响）

@@ -1,16 +1,19 @@
 import {
   ArrowRight,
+  BookOpen,
+  Bot,
   CircleAlert,
   CircleCheck,
+  ListChecks,
   Loader2,
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Trophy,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { SITE } from '@/config/site'
 import {
   CATALOG_STATS,
@@ -28,6 +31,7 @@ import {
   loadFullDemoData,
   type DemoLoadResult,
 } from '@/lib/demoData'
+import { useEngineStatus } from '@/lib/engineStatus'
 import { STORAGE_KEYS } from '@/lib/storage'
 import type {
   CompetitionProject,
@@ -48,13 +52,136 @@ interface Feedback {
   text: string
 }
 
+interface OverviewContentProps {
+  loading: boolean
+  confirmClear: boolean
+  feedback: Feedback | null
+  onLoadDemo: () => void
+  onClear: () => void
+  onCancelClear: () => void
+}
+
+/** 纯 SVG 环形进度仪（不引入任何图表库） */
+function ProgressRing({ rate }: { rate: number }) {
+  const radius = 52
+  const circumference = 2 * Math.PI * radius
+  const clamped = Math.max(0, Math.min(100, rate))
+  const offset = circumference * (1 - clamped / 100)
+
+  return (
+    <div className="relative h-36 w-36 shrink-0">
+      <svg
+        viewBox="0 0 128 128"
+        className="h-full w-full -rotate-90"
+        role="img"
+        aria-label={`备赛任务总体完成度 ${clamped}%`}
+      >
+        <defs>
+          <linearGradient id="overview-ring" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#a5b4fc" />
+            <stop offset="100%" stopColor="#ffffff" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="64"
+          cy="64"
+          r={radius}
+          fill="none"
+          stroke="rgba(255,255,255,0.22)"
+          strokeWidth="10"
+        />
+        <circle
+          cx="64"
+          cy="64"
+          r={radius}
+          fill="none"
+          stroke="url(#overview-ring)"
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          className="transition-all duration-500"
+        />
+      </svg>
+      <div className="absolute inset-0 grid place-items-center text-center">
+        <div>
+          <p className="text-2xl font-bold text-white">{clamped}%</p>
+          <p className="mt-0.5 text-[11px] text-brand-100">任务完成度</p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** KPI 卡片：柔和主题色图标底色 + 简明副指标 */
+interface KpiCardProps {
+  icon: ReactNode
+  tone: 'brand' | 'violet' | 'sky' | 'emerald'
+  label: string
+  value: string
+  unit?: string
+  metrics: string[]
+  to: string
+}
+
+const KPI_TONES: Record<KpiCardProps['tone'], string> = {
+  brand: 'bg-brand-50 text-brand-600',
+  violet: 'bg-violet-50 text-violet-600',
+  sky: 'bg-sky-50 text-sky-600',
+  emerald: 'bg-emerald-50 text-emerald-600',
+}
+
+function KpiCard({ icon, tone, label, value, unit, metrics, to }: KpiCardProps) {
+  return (
+    <Link
+      to={to}
+      className="group flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md hover:shadow-brand-500/5"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <span
+          className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${KPI_TONES[tone]}`}
+        >
+          {icon}
+        </span>
+        <ArrowRight className="h-4 w-4 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-500" />
+      </div>
+      <p className="mt-4 text-xs font-medium text-slate-500">{label}</p>
+      <p className="mt-1 flex items-baseline gap-1">
+        <span className="text-2xl font-bold tracking-tight text-slate-900">
+          {value}
+        </span>
+        {unit && <span className="text-xs text-slate-400">{unit}</span>}
+      </p>
+      <ul className="mt-3 space-y-1 border-t border-slate-100 pt-3">
+        {metrics.map((metric) => (
+          <li key={metric} className="text-[11px] leading-relaxed text-slate-500">
+            {metric}
+          </li>
+        ))}
+      </ul>
+    </Link>
+  )
+}
+
 /**
- * 统计与模块区：依赖 localStorage / SQLite 中的工作台数据。
- * 演示数据加载或清空后，由外层通过 key 重新挂载以读取最新数据。
+ * v1.1：工作台概览内容区。
+ *
+ * 设计判断：同学内测反馈「白底灰框卡片较多、排版略显单一」，
+ * 因此把原先 10 张雷同纯数字白卡重构为：
+ * 1) 品牌蓝紫渐变指挥舱 Banner（主视觉焦点 + 完成度环形仪）；
+ * 2) 4 张高辨识度核心 KPI 卡片（主题色图标底色 + 副指标）；
+ * 3) 左右不对称双栏（左 7 列六大模块入口，右 5 列多智能体动线 + 重点赛事分布）。
  */
-function OverviewContent() {
+function OverviewContent({
+  loading,
+  confirmClear,
+  feedback,
+  onLoadDemo,
+  onClear,
+  onCancelClear,
+}: OverviewContentProps) {
   const { plan, plans, nodes } = usePlanning()
-  const { notices, checks } = useAssistant()
+  const { notices, checks, messages } = useAssistant()
   const records = useStoredValue<ProfileRecord[]>(
     STORAGE_KEYS.profileRecords,
     [],
@@ -64,6 +191,7 @@ function OverviewContent() {
     [],
   )
   const [today] = useState(() => getTodayISO())
+  const engine = useEngineStatus()
 
   const groupCounts = useMemo(() => {
     const counts = new Map<FeaturedGroup, number>()
@@ -73,6 +201,11 @@ function OverviewContent() {
     }
     return counts
   }, [])
+
+  const maxGroupCount = useMemo(
+    () => Math.max(1, ...FEATURED_GROUPS.map((group) => groupCounts.get(group) ?? 0)),
+    [groupCounts],
+  )
 
   /** 规划任务完成进度（跨所有已生成规划） */
   const taskProgress = useMemo(() => {
@@ -106,256 +239,342 @@ function OverviewContent() {
     [projects],
   )
 
-  const stats = [
+  const agentRecords = notices.length + checks.length + messages.length
+  const advisorTurns = Math.ceil(messages.length / 2)
+
+  const agentFlow = [
     {
-      label: '竞赛目录',
-      value: `${CATALOG_STATS.total}/${CATALOG_STATS.catalogTotal}`,
-      hint: '高教学会目录完整覆盖',
+      name: '1. 文档解析',
+      detail: `已解析 ${notices.length} 份通知`,
     },
     {
-      label: '官网已核验',
-      value: String(CATALOG_STATS.verified),
-      hint: `实测日期 ${COMPETITION_SOURCE.linkCheckedAt}`,
+      name: '2. 作品评估',
+      detail: `已检查 ${checks.length} 次`,
     },
     {
-      label: '官网待核验',
-      value: String(CATALOG_STATS.pending),
-      hint: '保留条目，不编造链接',
-    },
-    {
-      label: '重点补强赛事',
-      value: String(CATALOG_STATS.featured),
-      hint: '含适合年级、技能、组队与备赛要点',
-    },
-    {
-      label: '我的备赛计划',
-      value: String(plan.count),
-      hint: 'SQLite 持久化 · 本地保底',
-    },
-    {
-      label: '规划任务进度',
-      value:
-        taskProgress.total === 0
-          ? '—'
-          : `${taskProgress.done}/${taskProgress.total}`,
-      hint:
-        taskProgress.total === 0
-          ? '尚未生成规划'
-          : `完成率 ${taskProgress.rate}%`,
-    },
-    {
-      label: '近期日历节点',
-      value: String(upcomingNodes),
-      hint: '未来 30 天内未完成',
-    },
-    {
-      label: '已解析通知',
-      value: String(notices.length),
-      hint: notices.length === 0 ? '备赛助手 · 尚未解析' : `最近：${notices[0].title}`,
-    },
-    {
-      label: '合规检查记录',
-      value: String(checks.length),
-      hint:
-        checks.length === 0
-          ? '备赛助手 · 尚未检查'
-          : `最近完成度 ${checks[0].summary.rate}%`,
-    },
-    {
-      label: '竞赛档案记录',
-      value: String(records.length),
-      hint:
-        records.length === 0
-          ? '个人竞赛档案 · 暂无记录'
-          : `已结项 ${finishedRecords} 条`,
-    },
-    {
-      label: '进行中项目',
-      value: String(activeProjects),
-      hint:
-        projects.length === 0
-          ? '竞赛项目管理 · 暂无项目'
-          : `共 ${projects.length} 个项目`,
+      name: '3. 备赛顾问',
+      detail: advisorTurns > 0 ? `已对话 ${advisorTurns} 轮` : '上下文问答与选题建议',
     },
   ]
 
   return (
     <>
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-        <h3 className="text-sm font-semibold text-slate-900">工作台数据概览</h3>
-        <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {stats.map((item) => (
-            <div
-              key={item.label}
-              className="rounded-xl border border-slate-100 bg-slate-50/70 p-4"
-            >
-              <dt className="text-xs text-slate-500">{item.label}</dt>
-              <dd className="mt-1 text-2xl font-bold text-slate-900">
-                {item.value}
-              </dd>
-              <p className="mt-1 text-[11px] text-slate-400">{item.hint}</p>
+      {/* 顶部：品牌蓝紫渐变指挥舱 Banner */}
+      <section className="bg-brand-gradient relative overflow-hidden rounded-3xl p-6 text-white shadow-lg shadow-brand-500/20 sm:p-8">
+        {/* 柔和装饰光晕 */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-20 -left-16 h-56 w-56 rounded-full bg-white/15 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -bottom-24 h-64 w-64 rounded-full bg-violet-300/25 blur-3xl"
+        />
+
+        <div className="relative grid items-center gap-8 lg:grid-cols-12">
+          {/* 左：欢迎语 + 定位 + 核心按钮 */}
+          <div className="min-w-0 lg:col-span-8">
+            <p className="text-xs font-semibold tracking-widest text-brand-100 uppercase">
+              {SITE.nameEn} Workspace
+            </p>
+            <h2 className="mt-2 text-xl font-bold text-white sm:text-2xl">
+              欢迎来到{SITE.name}工作台
+            </h2>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-brand-50">
+              {SITE.slogan}六大模块共用一份工作台数据，从选赛、规划到备赛与沉淀，全程可追溯。
+            </p>
+
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={onLoadDemo}
+                disabled={loading}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-brand-700 shadow-sm transition-colors hover:bg-white/95 disabled:pointer-events-none disabled:opacity-60"
+              >
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                {loading ? '正在加载演示数据…' : '一键加载全套脱敏演示数据'}
+              </button>
+
+              {confirmClear ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onClear}
+                    className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/40 bg-rose-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-rose-600/90"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    确认清空全部工作台数据
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCancelClear}
+                    className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/35 bg-white/10 px-4 text-sm font-semibold text-white transition-colors hover:bg-white/20"
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClear}
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/35 bg-white/10 px-4 text-sm font-semibold text-white transition-colors hover:bg-white/20"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  清空工作台数据
+                </button>
+              )}
             </div>
-          ))}
-        </dl>
+
+            <p className="mt-3 text-xs leading-relaxed text-brand-100">
+              {DEMO_DATA_NOTE}
+            </p>
+
+            {feedback && (
+              <div
+                role="status"
+                className={
+                  feedback.type === 'success'
+                    ? 'mt-4 flex items-start gap-2 rounded-xl border border-white/30 bg-white/15 p-3 text-xs leading-relaxed text-white backdrop-blur-xs'
+                    : 'mt-4 flex items-start gap-2 rounded-xl border border-rose-200/50 bg-rose-950/30 p-3 text-xs leading-relaxed text-rose-50'
+                }
+              >
+                {feedback.type === 'success' ? (
+                  <CircleCheck className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <span>{feedback.text}</span>
+              </div>
+            )}
+          </div>
+
+          {/* 右：完成度环形仪 + 智能体与工作区状态摘要 */}
+          <div className="flex flex-col items-center gap-4 sm:flex-row lg:col-span-4 lg:justify-end">
+            <ProgressRing rate={taskProgress.rate} />
+            <div className="min-w-0 space-y-2 text-center sm:text-left">
+              <p className="text-xs font-semibold text-brand-100">备赛任务总体完成度</p>
+              <p className="text-sm font-semibold text-white">
+                {taskProgress.total === 0
+                  ? '尚未生成规划任务'
+                  : `${taskProgress.done}/${taskProgress.total} 项已完成`}
+              </p>
+              <div className="space-y-1.5 pt-1">
+                <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white">
+                  <Bot className="h-3 w-3" />
+                  {engine.engineLabel}
+                </p>
+                <p className="block text-[11px] leading-relaxed text-brand-100">
+                  {engine.persistLabel}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
+      {/* 中部：4 张高辨识度核心 KPI 卡片 */}
       <section>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-900">核心模块</h3>
+          <h3 className="text-sm font-semibold text-slate-900">核心指标</h3>
           <span className="text-xs text-slate-500">
-            已实现 {MODULES.filter((m) => m.ready).length} / {MODULES.length}
+            规划 {Object.keys(plans).length} 项 · 备赛计划 {plan.count} 项
           </span>
         </div>
-        <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {MODULES.map((m) => {
-            const Icon = m.icon
-            return (
-              <li key={m.id}>
-                <Link
-                  to={m.path}
-                  className="group flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md hover:shadow-brand-500/5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="bg-brand-gradient grid h-10 w-10 place-items-center rounded-xl text-white">
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <Badge variant={m.ready ? 'success' : 'neutral'}>
-                      {m.ready ? '已实现' : `${m.stage}实现`}
-                    </Badge>
-                  </div>
-                  <h4 className="mt-4 text-base font-semibold text-slate-900 group-hover:text-brand-700">
-                    {m.name}
-                  </h4>
-                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                    {m.tagline}
-                  </p>
-                  <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-brand-600">
-                    {m.ready ? '进入模块' : '查看模块骨架'}
-                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </span>
-                </Link>
-              </li>
-            )
-          })}
-        </ul>
-      </section>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-900">
-            AI 备赛助手 · 多智能体协作
-          </h3>
-          <Link
-            to="/app/assistant"
-            className="text-xs font-semibold text-brand-600 hover:text-brand-700"
-          >
-            进入工作台 →
-          </Link>
-        </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <Link
-            to="/app/assistant"
-            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
-          >
-            <p className="text-xs font-semibold text-slate-900">
-              1. 文档解析 Agent
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              竞赛通知智能解析，已解析 {notices.length} 份
-            </p>
-          </Link>
-          <Link
-            to="/app/assistant"
-            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
-          >
-            <p className="text-xs font-semibold text-slate-900">
-              2. 作品评估 Agent
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              作品合规性检查，已检查 {checks.length} 次
-            </p>
-          </Link>
-          <Link
-            to="/app/assistant"
-            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
-          >
-            <p className="text-xs font-semibold text-slate-900">
-              3. 备赛顾问 Agent
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              上下文问答与资料整理
-            </p>
-          </Link>
-        </div>
-        <p className="mt-3 text-xs leading-relaxed text-slate-500">
-          三个智能体共享同一份工作台数据：已配置密钥时走 DeepSeek 大模型，未配置或请求失败时自动降级本地规则引擎；解析结果、检查结论均可一键联动到备赛规划。
-        </p>
-      </section>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-900">
-            成长闭环 · 档案与项目
-          </h3>
-          <span className="text-xs text-slate-500">
-            选赛 → 规划 → 备赛 → 项目协作 → 成长档案
-          </span>
-        </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <Link
-            to="/app/profile"
-            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
-          >
-            <p className="text-xs font-semibold text-slate-900">
-              个人竞赛档案
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              累计参赛记录 {records.length} 条，已结项 {finishedRecords} 条；
-              支持归档导入、脱敏示例与 Markdown 导出。
-            </p>
-          </Link>
-          <Link
-            to="/app/projects"
-            className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
-          >
-            <p className="text-xs font-semibold text-slate-900">
-              竞赛项目管理
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              共 {projects.length} 个项目，进行中 {activeProjects} 个；
-              成员分工、任务看板、材料清单与阶段成果归档。
-            </p>
-          </Link>
-        </div>
-        <p className="mt-3 text-xs leading-relaxed text-slate-500">
-          档案与项目数据持久化到后端 SQLite，后端未启动时自动本地保底；成员一律使用代称，请勿填写真实师生信息。
-        </p>
-      </section>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-900">
-            重点补强赛事分布
-          </h3>
-          <Link
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <KpiCard
+            icon={<BookOpen className="h-5 w-5" />}
+            tone="brand"
+            label="竞赛目录"
+            value={`${CATALOG_STATS.total}/${CATALOG_STATS.catalogTotal}`}
+            unit="项"
+            metrics={[
+              `官网已核验 ${CATALOG_STATS.verified} 项 · 待核验 ${CATALOG_STATS.pending} 项`,
+              `重点补强赛事 ${CATALOG_STATS.featured} 项（实测 ${COMPETITION_SOURCE.linkCheckedAt}）`,
+            ]}
             to="/app/recommend"
-            className="text-xs font-semibold text-brand-600 hover:text-brand-700"
-          >
-            去推荐页筛选重点赛事 →
-          </Link>
+          />
+          <KpiCard
+            icon={<ListChecks className="h-5 w-5" />}
+            tone="violet"
+            label="规划任务与日历"
+            value={
+              taskProgress.total === 0
+                ? '—'
+                : `${taskProgress.done}/${taskProgress.total}`
+            }
+            unit={taskProgress.total === 0 ? undefined : '项'}
+            metrics={[
+              taskProgress.total === 0
+                ? '尚未生成规划，可前往 AI 竞赛规划生成'
+                : `任务完成率 ${taskProgress.rate}%`,
+              `未来 30 天未完成节点 ${upcomingNodes} 个`,
+            ]}
+            to="/app/planning"
+          />
+          <KpiCard
+            icon={<Bot className="h-5 w-5" />}
+            tone="sky"
+            label="多智能体分析记录"
+            value={String(agentRecords)}
+            unit="条"
+            metrics={[
+              `已解析通知 ${notices.length} 份 · 合规检查 ${checks.length} 次`,
+              `备赛顾问问答 ${advisorTurns} 轮`,
+            ]}
+            to="/app/assistant"
+          />
+          <KpiCard
+            icon={<Trophy className="h-5 w-5" />}
+            tone="emerald"
+            label="成长档案与项目"
+            value={String(records.length)}
+            unit="条记录"
+            metrics={[
+              `已结项 ${finishedRecords} 条`,
+              `竞赛项目 ${projects.length} 个 · 进行中 ${activeProjects} 个`,
+            ]}
+            to="/app/profile"
+          />
         </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {FEATURED_GROUPS.map((group) => (
-            <Badge key={group} variant="outline" className="px-3 py-1.5">
-              {group} · {groupCounts.get(group) ?? 0} 项
-            </Badge>
-          ))}
-        </div>
-        <p className="mt-3 text-xs leading-relaxed text-slate-500">
-          重点赛事补充了适合年级、核心技能标签、常见组队形态与备赛准备要点，用于支撑可解释的推荐匹配。
-        </p>
       </section>
 
+      {/* 下方：左右不对称双栏（左 7 六大模块，右 5 智能体动线 + 重点赛事分布） */}
+      <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+        {/* 左 7 列：六大核心模块入口 */}
+        <section className="lg:col-span-7">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">核心模块</h3>
+            <span className="text-xs text-slate-500">
+              已实现 {MODULES.filter((m) => m.ready).length} / {MODULES.length}
+            </span>
+          </div>
+          <ul className="mt-4 grid gap-4 sm:grid-cols-2">
+            {MODULES.map((m) => {
+              const Icon = m.icon
+              return (
+                <li key={m.id}>
+                  <Link
+                    to={m.path}
+                    className="group flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md hover:shadow-brand-500/5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="bg-brand-gradient grid h-10 w-10 place-items-center rounded-xl text-white">
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <Badge variant={m.ready ? 'success' : 'neutral'}>
+                        {m.ready ? '已实现' : `${m.stage}实现`}
+                      </Badge>
+                    </div>
+                    <h4 className="mt-4 text-base font-semibold text-slate-900 group-hover:text-brand-700">
+                      {m.name}
+                    </h4>
+                    <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                      {m.tagline}
+                    </p>
+                    <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-brand-600">
+                      {m.ready ? '进入模块' : '查看模块骨架'}
+                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+
+        {/* 右 5 列：多智能体快捷闭环动线 + 重点赛事分布 */}
+        <div className="space-y-6 lg:col-span-5">
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">
+                多智能体快捷闭环
+              </h3>
+              <Link
+                to="/app/assistant"
+                className="text-xs font-semibold text-brand-600 hover:text-brand-700"
+              >
+                进入工作台 →
+              </Link>
+            </div>
+
+            <ol className="mt-4 space-y-2">
+              {agentFlow.map((agent, index) => (
+                <li key={agent.name}>
+                  <Link
+                    to="/app/assistant"
+                    className="flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3 transition-colors hover:border-brand-200 hover:bg-brand-50/40"
+                  >
+                    <span className="bg-brand-gradient grid h-7 w-7 shrink-0 place-items-center rounded-lg text-xs font-bold text-white">
+                      {index + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-semibold text-slate-900">
+                        {agent.name}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-slate-500">
+                        {agent.detail}
+                      </span>
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+                  </Link>
+                </li>
+              ))}
+            </ol>
+
+            <p className="mt-3 text-xs leading-relaxed text-slate-500">
+              三个智能体共享同一份工作台数据：{engine.llmReady
+                ? `已配置密钥，优先走 ${engine.brand} 大模型，`
+                : '当前未配置密钥，使用本地规则引擎，'}
+              未配置或请求失败时自动降级；解析结果、检查结论均可一键联动到备赛规划。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">
+                15 项重点赛事分布
+              </h3>
+              <Link
+                to="/app/recommend"
+                className="text-xs font-semibold text-brand-600 hover:text-brand-700"
+              >
+                去筛选 →
+              </Link>
+            </div>
+
+            <ul className="mt-4 space-y-3">
+              {FEATURED_GROUPS.map((group) => {
+                const count = groupCounts.get(group) ?? 0
+                const width = Math.round((count / maxGroupCount) * 100)
+                return (
+                  <li key={group}>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-700">{group}</span>
+                      <span className="text-slate-500">{count} 项</span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="bg-brand-gradient h-full rounded-full transition-all"
+                        style={{ width: `${width}%` }}
+                      />
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+
+            <p className="mt-3 text-xs leading-relaxed text-slate-500">
+              重点赛事补充了适合年级、核心技能标签、常见组队形态与备赛准备要点，用于支撑可解释的推荐匹配。
+            </p>
+          </section>
+        </div>
+      </div>
+
+      {/* 数据真实性约定（保持不变，全宽收尾） */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
           <ShieldCheck className="h-4 w-4 text-emerald-600" />
@@ -378,7 +597,7 @@ function OverviewContent() {
   )
 }
 
-/** 工作台概览：欢迎卡片（含演示数据入口）+ 统计 + 六大模块入口 + 重点赛事分布 */
+/** 工作台概览：渐变指挥舱 Banner + 4 张核心 KPI + 左右不对称双栏 */
 export default function AppOverviewPage() {
   const [reloadKey, setReloadKey] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -423,69 +642,15 @@ export default function AppOverviewPage() {
 
   return (
     <div className="space-y-8">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-        <p className="text-xs font-semibold tracking-widest text-brand-600 uppercase">
-          {SITE.nameEn} Workspace
-        </p>
-        <h2 className="mt-2 text-xl font-bold text-slate-900 sm:text-2xl">
-          欢迎来到{SITE.name}工作台
-        </h2>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-          {SITE.slogan}
-        </p>
-
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Button onClick={handleLoadDemo} disabled={loading}>
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Sparkles className="h-4 w-4" />
-            )}
-            {loading ? '正在加载演示数据…' : '一键加载全套脱敏演示数据'}
-          </Button>
-
-          {confirmClear ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="danger" onClick={handleClear}>
-                <RotateCcw className="h-4 w-4" />
-                确认清空全部工作台数据
-              </Button>
-              <Button variant="ghost" onClick={() => setConfirmClear(false)}>
-                取消
-              </Button>
-            </div>
-          ) : (
-            <Button variant="outline" onClick={handleClear}>
-              <RotateCcw className="h-4 w-4" />
-              清空工作台数据
-            </Button>
-          )}
-        </div>
-
-        <p className="mt-3 text-xs leading-relaxed text-slate-500">
-          {DEMO_DATA_NOTE}
-        </p>
-
-        {feedback && (
-          <div
-            role="status"
-            className={
-              feedback.type === 'success'
-                ? 'mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs leading-relaxed text-emerald-800'
-                : 'mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs leading-relaxed text-rose-700'
-            }
-          >
-            {feedback.type === 'success' ? (
-              <CircleCheck className="mt-0.5 h-4 w-4 shrink-0" />
-            ) : (
-              <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            )}
-            <span>{feedback.text}</span>
-          </div>
-        )}
-      </section>
-
-      <OverviewContent key={reloadKey} />
+      <OverviewContent
+        key={reloadKey}
+        loading={loading}
+        confirmClear={confirmClear}
+        feedback={feedback}
+        onLoadDemo={() => void handleLoadDemo()}
+        onClear={handleClear}
+        onCancelClear={() => setConfirmClear(false)}
+      />
     </div>
   )
 }

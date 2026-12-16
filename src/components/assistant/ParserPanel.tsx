@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AgentLiveStatus } from '@/components/assistant/AgentLiveStatus'
 import { AgentTrace } from '@/components/assistant/AgentTrace'
 import { SourceViewer } from '@/components/assistant/SourceViewer'
 import {
@@ -32,6 +33,7 @@ import {
 } from '@/lib/fileText'
 import { countFoundFields, MISSING_HINT } from '@/lib/noticeParser'
 import { formatFullDate } from '@/lib/date'
+import { useEngineStatus } from '@/lib/engineStatus'
 import { cn } from '@/lib/cn'
 import type {
   AgentStep,
@@ -78,6 +80,7 @@ export function ParserPanel({
     fieldKey: NoticeField['key']
     paragraph: number | null
   } | null>(null)
+  const engine = useEngineStatus()
   const fileInputRef = useRef<HTMLInputElement>(null)
   /** 执行轨迹 + 结果报告的滚动锚点 */
   const resultRef = useRef<HTMLDivElement>(null)
@@ -306,6 +309,33 @@ export function ParserPanel({
         )}
       </section>
 
+      {/* v1.1：点击后立即展示执行步骤卡片并滚入可视区，消除等待大模型的静止感 */}
+      {running && (
+        <AgentLiveStatus
+          title="智能体正在执行步骤 · 文档解析"
+          steps={
+            engine.llmReady
+              ? [
+                  '读取输入文本与段落切分',
+                  `调用 ${engine.brand} 分析通知结构`,
+                  '原文核验（逐字回查段落）',
+                  '结构化组装 8 个核心字段',
+                ]
+              : [
+                  '读取输入文本与段落切分',
+                  '本地规则引擎扫描章节与关键词',
+                  '原文核验（逐字回查段落）',
+                  '结构化组装 8 个核心字段',
+                ]
+          }
+          hint={
+            engine.llmReady
+              ? '大模型响应通常需要数秒，请稍候；失败会自动降级为规则引擎，功能不受影响。'
+              : '当前为规则引擎保底模式，结果即时生成。'
+          }
+        />
+      )}
+
       {/* 执行轨迹 + 解析结果：生成后自动滚动到此处 */}
       <div ref={resultRef} className="space-y-6 scroll-mt-20">
       {/* 执行轨迹 */}
@@ -352,50 +382,55 @@ export function ParserPanel({
             </Button>
           </div>
 
-          {/* 字段卡片 */}
-          <div className="mt-5 grid gap-3 lg:grid-cols-2">
-            {active.fields.map((field) => (
-              <FieldCard
-                key={field.key}
-                field={field}
-                active={focus?.fieldKey === field.key}
-                onLocate={(paragraph) =>
-                  setFocus({ fieldKey: field.key, paragraph })
-                }
-              />
-            ))}
-          </div>
-
-          {/* 原文溯源 */}
-          <div className="mt-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-                <Quote className="h-4 w-4 text-brand-600" />
-                原文溯源
-              </h4>
-              {focus && (
-                <button
-                  type="button"
-                  onClick={() => setFocus(null)}
-                  className="text-xs font-semibold text-brand-600 hover:text-brand-700"
-                >
-                  取消高亮
-                </button>
-              )}
+          {/* v1.1：桌面端左右双栏对照 —— 左 7 列结构化字段，右 5 列 sticky 原文溯源 */}
+          <div className="mt-5 grid gap-5 lg:grid-cols-12 lg:items-start">
+            {/* 左：结构化字段卡片 */}
+            <div className="grid gap-3 lg:col-span-7">
+              {active.fields.map((field) => (
+                <FieldCard
+                  key={field.key}
+                  field={field}
+                  active={focus?.fieldKey === field.key}
+                  onLocate={(paragraph) =>
+                    setFocus({ fieldKey: field.key, paragraph })
+                  }
+                />
+              ))}
             </div>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              {focus
-                ? `正在高亮「${focusedField?.label ?? ''}」的原文依据${
-                    focus.paragraph ? `，聚焦第 ${focus.paragraph} 段` : ''
-                  }。`
-                : '点击任一字段中的「定位原文」可在此高亮对应段落与摘录片段。'}
-            </p>
-            <SourceViewer
-              className="mt-3"
-              paragraphs={active.paragraphs}
-              quotes={focusQuotes}
-              focusParagraph={focus?.paragraph ?? null}
-            />
+
+            {/* 右：原文溯源（桌面端 sticky 固定面板，可独立滚动） */}
+            <div className="lg:col-span-5 lg:sticky lg:top-20">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                    <Quote className="h-4 w-4 text-brand-600" />
+                    原文溯源
+                  </h4>
+                  {focus && (
+                    <button
+                      type="button"
+                      onClick={() => setFocus(null)}
+                      className="text-xs font-semibold text-brand-600 hover:text-brand-700"
+                    >
+                      取消高亮
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                  {focus
+                    ? `正在高亮「${focusedField?.label ?? ''}」的原文依据${
+                        focus.paragraph ? `，聚焦第 ${focus.paragraph} 段` : ''
+                      }。`
+                    : '点击左侧任一字段的「定位原文」，此处直接高亮对应段落与摘录片段。'}
+                </p>
+                <SourceViewer
+                  className="mt-3 lg:max-h-[calc(100vh-16rem)]"
+                  paragraphs={active.paragraphs}
+                  quotes={focusQuotes}
+                  focusParagraph={focus?.paragraph ?? null}
+                />
+              </div>
+            </div>
           </div>
 
           {/* 联动：导入材料清单 */}
@@ -438,7 +473,7 @@ export function ParserPanel({
         </div>
         {notices.length === 0 ? (
           <p className="mt-3 text-xs leading-relaxed text-slate-500">
-            还没有解析记录。解析结果会保存在本机浏览器，可随时回看。
+            还没有解析记录。解析结果按「{engine.persistLabel}」保存，可随时回看。
           </p>
         ) : (
           <ul className="mt-3 space-y-2">

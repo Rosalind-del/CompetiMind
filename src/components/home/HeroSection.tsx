@@ -1,4 +1,4 @@
-import { ArrowRight, ExternalLink, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowRight, Bot, ExternalLink, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { SITE } from '@/config/site'
 import {
@@ -39,13 +39,22 @@ export function HeroSection() {
               {SITE.positioning}
             </p>
 
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
               <Link
                 to="/app"
                 className="bg-brand-gradient inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-95"
               >
                 进入工作台
                 <ArrowRight className="h-4 w-4" />
+              </Link>
+              {/* v1.1：核心智能体直达入口，3 秒进入最核心的多智能体功能 */}
+              <Link
+                to="/app/assistant"
+                className="group inline-flex items-center justify-center gap-2 rounded-xl border border-brand-300 bg-brand-50/80 px-6 py-3 text-sm font-semibold text-brand-700 shadow-xs transition-all hover:-translate-y-0.5 hover:border-brand-400 hover:bg-brand-50"
+              >
+                <Bot className="h-4 w-4 text-brand-600" />
+                体验 AI 通知解析
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
               </Link>
               <a
                 href="#competitions"

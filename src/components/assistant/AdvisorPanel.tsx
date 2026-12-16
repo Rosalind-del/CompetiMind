@@ -3,7 +3,9 @@ import {
   BookOpen,
   CalendarCheck,
   FileText,
+  Lightbulb,
   Send,
+  Sparkles,
   Trash2,
   UserRound,
 } from 'lucide-react'
@@ -12,10 +14,15 @@ import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { getCompetitionById } from '@/data/competitions'
-import { useBackendStatus, useLlmModel, useLlmReady } from '@/lib/api'
 import { getAgentProvider } from '@/lib/agent'
-import { QUICK_QUESTIONS, type AdvisorContext } from '@/lib/advisor'
+import {
+  isTopicQuestion,
+  QUICK_QUESTIONS,
+  TOPIC_QUESTION,
+  type AdvisorContext,
+} from '@/lib/advisor'
 import { formatFullDate } from '@/lib/date'
+import { useEngineStatus } from '@/lib/engineStatus'
 import { LLM_NOT_CONFIGURED_NOTE } from '@/lib/llmStatus'
 import { cn } from '@/lib/cn'
 import type { AdvisorMessage, CompetitionPlan, ParsedNotice, StudentProfile } from '@/types'
@@ -46,9 +53,7 @@ export function AdvisorPanel({
 }: AdvisorPanelProps) {
   const [input, setInput] = useState('')
   const [running, setRunning] = useState(false)
-  const backendStatus = useBackendStatus()
-  const llmReady = useLlmReady()
-  const llmModel = useLlmModel()
+  const engine = useEngineStatus()
   /** 新回答落库后，需要滚动到最新一轮提问的起点 */
   const pendingScrollRef = useRef(false)
   const turnRef = useRef<HTMLLIElement | null>(null)
@@ -78,6 +83,17 @@ export function AdvisorPanel({
       if (messages[i].role === 'user' && messages[i + 1]?.role === 'assistant') return i
     }
     return Math.max(0, messages.length - 1)
+  }, [messages])
+
+  /** 每条顾问回答对应的用户提问（用于判断是否附「新建项目」跳转） */
+  const questionOf = useMemo(() => {
+    const map = new Map<string, string>()
+    for (let i = 1; i < messages.length; i += 1) {
+      if (messages[i].role === 'assistant' && messages[i - 1].role === 'user') {
+        map.set(messages[i].id, messages[i - 1].content)
+      }
+    }
+    return map
   }, [messages])
 
   const handleAsk = async (question: string) => {
@@ -123,17 +139,19 @@ export function AdvisorPanel({
             当前上下文
           </h3>
           <Badge variant="neutral">智能体 3 · 备赛顾问</Badge>
-          <Badge variant={llmReady ? 'default' : 'outline'}>
-            {llmReady
-              ? `大模型生成 · ${llmModel ?? '已配置模型'}`
-              : '规则引擎生成'}
+          <Badge variant={engine.engineTone === 'llm' ? 'default' : 'outline'}>
+            {engine.engineTone === 'llm' && <Sparkles className="h-3 w-3" />}
+            {engine.engineLabel}
           </Badge>
+          <Badge variant="outline">{engine.persistLabel}</Badge>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-slate-500">
-          顾问会自动读取以下本机数据生成建议；后端在线且已配置大模型密钥时优先调用真实大模型，
-          未配置或请求失败时自动降级为本地规则引擎，演示不会中断。
+          顾问会自动读取以下工作台数据生成建议；{engine.llmReady
+            ? `后端已配置大模型密钥，优先调用 ${engine.brand} 生成，`
+            : '当前未配置大模型密钥，'}
+          请求失败或超时时会自动降级为本地规则引擎，演示不会中断。
         </p>
-        {backendStatus === 'online' && !llmReady && (
+        {engine.backendStatus === 'online' && !engine.llmReady && (
           <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
             {LLM_NOT_CONFIGURED_NOTE}
           </p>
@@ -184,7 +202,31 @@ export function AdvisorPanel({
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
           点击卡片即可提问，也可以在对话记录下方自由输入问题。
         </p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+
+        {/* v1.1：AI 竞赛选题推荐专属卡片 */}
+        <button
+          type="button"
+          disabled={running}
+          onClick={() => void handleAsk(TOPIC_QUESTION.question)}
+          className="group mt-4 flex w-full items-start gap-3 rounded-2xl border border-brand-200 bg-gradient-to-r from-brand-50/80 via-white to-violet-50/70 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-sm disabled:opacity-50"
+        >
+          <span className="bg-brand-gradient grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white">
+            <Lightbulb className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-slate-900 group-hover:text-brand-700">
+                {TOPIC_QUESTION.label}
+              </span>
+              <Badge variant="default">3 个选题 + 可行性要点</Badge>
+            </span>
+            <span className="mt-1 block text-xs leading-relaxed text-slate-600">
+              {TOPIC_QUESTION.hint}
+            </span>
+          </span>
+        </button>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {QUICK_QUESTIONS.map((item) => (
             <button
               key={item.id}
@@ -223,7 +265,7 @@ export function AdvisorPanel({
               还没有对话记录
             </p>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              点击上方快捷提问卡片，或在下方输入你的问题。对话记录保存在本机浏览器。
+              点击上方快捷提问卡片，或在下方输入你的问题。对话记录按「{engine.persistLabel}」保存。
             </p>
           </div>
         ) : (
@@ -307,6 +349,16 @@ export function AdvisorPanel({
                           ))}
                         </ul>
                       </div>
+                    )}
+
+                    {/* 选题推荐类回答：附「前往项目管理新建项目」快捷跳转 */}
+                    {isTopicQuestion(questionOf.get(message.id) ?? '') && (
+                      <Link
+                        to="/app/projects"
+                        className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/70 px-3 py-1.5 text-xs font-semibold text-brand-700 transition-colors hover:border-brand-300 hover:bg-brand-50"
+                      >
+                        前往项目管理新建项目 →
+                      </Link>
                     )}
                   </div>
                 )}

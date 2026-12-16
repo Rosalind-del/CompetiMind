@@ -712,7 +712,11 @@ ADVISOR_SYSTEM_PROMPT = """你是「备赛顾问」智能体，面向大学生�
   "sections": [{"title": "小标题", "points": ["分点建议"]}],
   "basis": ["参考依据说明"]
 }
-sections 最多 6 组，每组 points 最多 8 条；basis 说明本次回答依据了哪些输入。"""
+sections 最多 6 组，每组 points 最多 8 条；basis 说明本次回答依据了哪些输入。
+
+当用户请求「选题推荐 / 创新选题」时：必须给出 3 个可落地的选题方向，每个选题包含
+「方向、为什么适合该学生、可行性要点、风险提示」四类要点，并额外给出一组「落地建议」；
+选题必须落在用户已提供的竞赛与画像范围内，不得虚构赛事赛制。"""
 
 
 def _sanitize_sections(value: Any) -> list[dict[str, Any]]:

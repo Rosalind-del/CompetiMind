@@ -34,6 +34,9 @@ export interface QuickQuestion {
   hint: string
 }
 
+/** 「AI 竞赛选题推荐」专属快捷提问（v1.1 新增） */
+export const TOPIC_QUESTION_ID = 'topics'
+
 /** 快捷提问卡片（4–6 个） */
 export const QUICK_QUESTIONS: QuickQuestion[] = [
   {
@@ -67,6 +70,20 @@ export const QUICK_QUESTIONS: QuickQuestion[] = [
     hint: '基于已解析的通知',
   },
 ]
+
+/** 「AI 竞赛选题推荐」专属提问（规则引擎与大模型均支持） */
+export const TOPIC_QUESTION: QuickQuestion = {
+  id: TOPIC_QUESTION_ID,
+  label: 'AI 竞赛选题推荐',
+  question:
+    '请基于我的画像与备赛竞赛，推荐 3 个可落地的创新选题，并给出每个选题的可行性要点。',
+  hint: '输出 3 个选题 + 可行性要点，可直接去项目管理新建项目',
+}
+
+/** 判断某个提问是否为「选题推荐」类提问（用于在回答底部附新建项目跳转） */
+export function isTopicQuestion(question: string): boolean {
+  return /选题|题目方向|主题方向|创意|头脑风暴|做什么项目/.test(question)
+}
 
 const PROFILE_BASIS = '依据：学生画像（本地保存）'
 const PLAN_BASIS = '依据：我的备赛计划与分阶段规划（本地保存）'
@@ -408,10 +425,91 @@ function answerMaterials(context: AdvisorContext): AdvisorAnswer {
   return { sections, basis: [NOTICE_BASIS, RULE_BASIS] }
 }
 
+/**
+ * v1.1：AI 竞赛选题推荐（规则引擎实现）。
+ *
+ * 基于「学生画像 + 备赛竞赛 + 已解析通知」输出 3 个可落地的创新选题与可行性要点。
+ * 严格约束：不编造主办方赛制细节、官方时间与获奖数据；选题方向为平台整理的通用建议。
+ */
+function answerTopics(context: AdvisorContext): AdvisorAnswer {
+  const basis = [PROFILE_BASIS, PLAN_BASIS, RULE_BASIS]
+  const latest = context.notices[0]
+  if (latest) basis.unshift(NOTICE_BASIS)
+
+  const views = buildPlanViews(context.plans)
+  const profile = context.profile
+  const skills = profile.skills.length > 0 ? profile.skills : []
+  const interests = profile.interests.length > 0 ? profile.interests : []
+  const hours = profile.weeklyHours
+
+  const primary = views[0]
+  const competitionName = primary?.name ?? '你正在备赛的竞赛'
+  const category = primary?.category ?? '综合类'
+  const featured = primary
+    ? getCompetitionById(primary.plan.competitionId)?.featured
+    : undefined
+
+  const theme = latest?.fields.find((field) => field.key === 'theme')
+  const workForm = latest?.fields.find((field) => field.key === 'workForm')
+
+  // 三个选题方向：痛点驱动 / 技术驱动 / 场景驱动，分别绑定不同依据
+  const skillA = skills[0] ?? '你已掌握的技能'
+  const skillB = skills[1] ?? skills[0] ?? '可快速补齐的技术'
+  const interestA = interests[0] ?? '你关注的领域'
+  const interestB = interests[1] ?? interests[0] ?? '身边真实场景'
+
+  const sections: AdvisorSection[] = [
+    {
+      title: `选题一 · 面向真实痛点的「${interestA}」改进方案`,
+      points: [
+        `方向：围绕「${interestA}」里一个可验证的具体痛点做改进，交付形态对齐${competitionName}（${category}）的作品要求。`,
+        `为什么适合你：${profileLine(profile)}，痛点调研成本低、故事线清晰，评委容易在 1 分钟内听懂价值。`,
+        `可行性要点：① 先做 10–20 个样本的现状调研（问卷 / 访谈 / 公开数据），把痛点量化；② 用 ${skillA} 做出最小可用版本；③ 预留 2 周做效果对比与文档整理。`,
+        `风险提示：痛点要「小而真」，避免做成大而全的平台型题目。`,
+      ],
+    },
+    {
+      title: `选题二 · 以「${skillB}」为核心的技术型创新`,
+      points: [
+        `方向：用 ${skillB} 解决${category}场景下的一个具体任务，把技术深度作为主要亮点。`,
+        featured
+          ? `为什么适合你：该赛事常见组队形态为「${featured.teamShape}」，核心技能标签包含 ${featured.skills.slice(0, 4).join('、')}，与你的技能画像重合度高。`
+          : `为什么适合你：技术型选题对实现深度要求高，与你「${profile.grade} · 每周 ${hours} 小时」的投入节奏匹配。`,
+        `可行性要点：① 明确技术选型与基线对比方案（至少一个可复现的对照）；② 把「比基线好多少」用数据写进作品说明书；③ 代码与文档同步沉淀，方便答辩演示。`,
+        `风险提示：技术越新越容易做不完整，优先保证核心链路可演示。`,
+      ],
+    },
+    {
+      title: `选题三 · 结合「${interestB}」的跨学科应用`,
+      points: [
+        `方向：把「${interestB}」与「${interestA}」交叉，做一个跨学科的应用型作品，突出差异化。`,
+        theme?.found
+          ? `为什么适合你：已解析通知「${latest?.title}」提到主题方向——${theme.items.slice(0, 2).join('；')}，可在此范围内找交叉点。`
+          : '为什么适合你：交叉选题在同类作品中辨识度高，容易讲出「与常见做法的差异」。',
+        workForm?.found
+          ? `可行性要点：① 作品形式对齐通知要求——${workForm.items[0]}；② 交叉点要落到一个可演示的功能，不要只停留在概念；③ 提前确认团队是否覆盖两边的专业能力。`
+          : '可行性要点：① 交叉点要落到一个可演示的功能，不要只停留在概念；② 提前确认团队是否覆盖两边的专业能力；③ 用一张图讲清两边如何衔接。',
+        `风险提示：跨学科容易两头不深，建议以一边为主、另一边为辅。`,
+      ],
+    },
+    {
+      title: '落地建议',
+      points: [
+        '三个选题各用 15 分钟做「问题—方案—证据—风险」四句话自检，选自己能在目标日期前做完的一个。',
+        '选定后到「竞赛项目管理」新建项目，把选题一句话简介、成员分工与阶段成果挂上去。',
+        '以上选题方向为平台整理的通用建议，实际赛制与评审要求以主办方官方章程为准。',
+      ],
+    },
+  ]
+
+  return { sections, basis }
+}
+
 /** 自由提问：按关键词路由到最接近的主题，未命中时给出通用建议 */
 export function askAdvisor(question: string, context: AdvisorContext): AdvisorAnswer {
   const q = question.trim()
 
+  if (isTopicQuestion(q)) return answerTopics(context)
   if (/答辩|演示|展示|讲稿|PPT/i.test(q)) return answerDefense(context)
   if (/首周|第一周|本周|这周|行动清单|周计划/.test(q)) return answerWeek(context)
   if (/对比|比较|难度|投入|哪项|哪个竞赛/.test(q)) return answerCompare(context)
@@ -425,7 +523,7 @@ export function askAdvisor(question: string, context: AdvisorContext): AdvisorAn
       title: '针对你的问题',
       points: [
         `你的问题：「${q}」。平台规则库暂无专门主题，以下基于你的画像与计划给出通用建议。`,
-        '如需更具体的建议，可尝试问：当前备赛重点、首周行动清单、答辩演示结构、竞赛难度投入对比、提交材料自查。',
+        '如需更具体的建议，可尝试问：AI 竞赛选题推荐、当前备赛重点、首周行动清单、答辩演示结构、竞赛难度投入对比、提交材料自查。',
       ],
     },
     ...focus.sections.slice(0, 2),
@@ -433,3 +531,4 @@ export function askAdvisor(question: string, context: AdvisorContext): AdvisorAn
 
   return { sections, basis: focus.basis }
 }
+

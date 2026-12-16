@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AgentLiveStatus } from '@/components/assistant/AgentLiveStatus'
 import { AgentTrace } from '@/components/assistant/AgentTrace'
 import {
   TaskImportPanel,
@@ -21,6 +22,7 @@ import { useFileDrop } from '@/hooks/useFileDrop'
 import { CHECK_STEPS, getAgentProvider } from '@/lib/agent'
 import { COMPLIANCE_DISCLAIMER } from '@/lib/compliance'
 import { formatFullDate } from '@/lib/date'
+import { useEngineStatus } from '@/lib/engineStatus'
 import {
   FILE_ACCEPT,
   isSupportedFile,
@@ -91,6 +93,7 @@ export function ReviewerPanel({
   const [loadingFile, setLoadingFile] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [activeCheckId, setActiveCheckId] = useState<string | null>(null)
+  const engine = useEngineStatus()
   const noticeFileRef = useRef<HTMLInputElement>(null)
   const workFileRef = useRef<HTMLInputElement>(null)
   /** 执行轨迹 + 诊断报告的滚动锚点 */
@@ -466,6 +469,33 @@ export function ReviewerPanel({
         </div>
       )}
 
+      {/* v1.1：点击后立即展示执行步骤卡片并滚入可视区，消除等待大模型的静止感 */}
+      {running && (
+        <AgentLiveStatus
+          title="智能体正在执行步骤 · 作品评估"
+          steps={
+            engine.llmReady
+              ? [
+                  '读取竞赛要求基准与作品说明书',
+                  `调用 ${engine.brand} 逐项对照竞赛要求`,
+                  '原文核验（命中片段回查说明书）',
+                  '组装合规诊断报告与修改建议',
+                ]
+              : [
+                  '读取竞赛要求基准与作品说明书',
+                  '本地规则引擎按信号词逐项比对',
+                  '原文核验（命中片段回查说明书）',
+                  '组装合规诊断报告与修改建议',
+                ]
+          }
+          hint={
+            engine.llmReady
+              ? '大模型响应通常需要数秒，请稍候；失败会自动降级为规则引擎，功能不受影响。'
+              : '当前为规则引擎保底模式，结果即时生成。'
+          }
+        />
+      )}
+
       {/* 执行轨迹 + 诊断报告：生成后自动滚动到此处 */}
       <div ref={resultRef} className="space-y-6 scroll-mt-20">
       {steps.length > 0 && (
@@ -645,7 +675,7 @@ export function ReviewerPanel({
         </div>
         {checks.length === 0 ? (
           <p className="mt-3 text-xs leading-relaxed text-slate-500">
-            还没有检查记录。检查结果保存在本机浏览器，可随时回看。
+            还没有检查记录。检查结果按「{engine.persistLabel}」保存，可随时回看。
           </p>
         ) : (
           <ul className="mt-3 space-y-2">

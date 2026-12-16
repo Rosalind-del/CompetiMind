@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { AgentLiveStatus } from '@/components/assistant/AgentLiveStatus'
 import { CompetitionPickerDialog } from '@/components/planning/CompetitionPickerDialog'
 import { PlanGeneratorForm } from '@/components/planning/PlanGeneratorForm'
 import { StageTaskBoard } from '@/components/planning/StageTaskBoard'
@@ -16,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { getCompetitionById } from '@/data/competitions'
 import { SAMPLE_PLAN_NOTE } from '@/data/samplePlan'
 import { usePlanning } from '@/hooks/usePlanning'
-import { useBackendStatus, useLlmModel, useLlmReady } from '@/lib/api'
+import { useEngineStatus } from '@/lib/engineStatus'
 import { LLM_NOT_CONFIGURED_NOTE } from '@/lib/llmStatus'
 import { cn } from '@/lib/cn'
 import { formatFullDate, getTodayISO } from '@/lib/date'
@@ -47,9 +48,8 @@ export default function PlanningPage() {
   } = usePlanning()
 
   const [today] = useState(() => getTodayISO())
-  const backendStatus = useBackendStatus()
-  const llmReady = useLlmReady()
-  const llmModel = useLlmModel()
+  const engine = useEngineStatus()
+  const llmModel = engine.llmModel
   const [selectedId, setSelectedId] = useState<string | null>(
     () => plan.items[0]?.competitionId ?? null,
   )
@@ -154,8 +154,8 @@ export default function PlanningPage() {
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-bold text-slate-900">AI 竞赛规划</h2>
-          <Badge variant={llmReady ? 'default' : 'neutral'}>
-            {llmReady ? `大模型生成 · ${llmModel ?? '已配置模型'}` : '规则引擎生成'}
+          <Badge variant={engine.engineTone === 'llm' ? 'default' : 'neutral'}>
+            {engine.engineTone === 'llm' ? `大模型生成 · ${llmModel ?? '已配置模型'}` : '规则引擎生成'}
           </Badge>
           <Badge variant="neutral">四阶段任务清单</Badge>
         </div>
@@ -168,7 +168,7 @@ export default function PlanningPage() {
           </span>
           。
         </p>
-        {backendStatus === 'online' && !llmReady && (
+        {engine.backendStatus === 'online' && !engine.llmReady && (
           <p className="mt-3 max-w-3xl rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
             {LLM_NOT_CONFIGURED_NOTE}
           </p>
@@ -179,6 +179,33 @@ export default function PlanningPage() {
         <p className="rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-3 text-xs leading-relaxed text-brand-800">
           {message}
         </p>
+      )}
+
+      {/* v1.1：点击生成后立即展示执行步骤卡片并滚入可视区，消除等待大模型的静止感 */}
+      {generating && (
+        <AgentLiveStatus
+          title="智能体正在执行步骤 · 项目规划"
+          steps={
+            engine.llmReady
+              ? [
+                  '读取备赛计划、学生画像与竞赛要点',
+                  `调用 ${engine.brand} 生成四阶段任务`,
+                  '校验阶段时间窗与建议截止日期',
+                  '结构化组装任务清单并写入规划',
+                ]
+              : [
+                  '读取备赛计划、学生画像与竞赛要点',
+                  '本地规则引擎拼装四阶段任务',
+                  '校验阶段时间窗与建议截止日期',
+                  '结构化组装任务清单并写入规划',
+                ]
+          }
+          hint={
+            engine.llmReady
+              ? '大模型响应通常需要数秒，请稍候；失败会自动降级为规则引擎，功能不受影响。'
+              : '当前为规则引擎保底模式，结果即时生成。'
+          }
+        />
       )}
 
       {!hasAnything ? (
@@ -366,7 +393,7 @@ export default function PlanningPage() {
                 </div>
               </dl>
               <p className="mt-3 text-[11px] leading-relaxed text-slate-400">
-                画像用于判断技能短板并生成补齐任务；画像与计划都保存在本机浏览器。
+                画像用于判断技能短板并生成补齐任务；画像与计划按「{engine.persistLabel}」保存。
               </p>
             </section>
           </div>

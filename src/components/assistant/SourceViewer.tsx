@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 
 interface SourceViewerProps {
@@ -73,8 +73,23 @@ export function SourceViewer({
   focusParagraph,
   className,
 }: SourceViewerProps) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const itemRefs = useRef<Map<number, HTMLLIElement>>(new Map())
+
+  // v1.1：聚焦段落变化时，仅在查看器内部滚动到该段（不滚动整页），
+  // 配合桌面端 sticky 固定面板实现「点击定位原文 → 右侧直接高亮」。
+  useEffect(() => {
+    if (!focusParagraph) return
+    const container = containerRef.current
+    const target = itemRefs.current.get(focusParagraph)
+    if (!container || !target) return
+    const offset = target.offsetTop - container.offsetTop - 24
+    container.scrollTo({ top: Math.max(0, offset), behavior: 'smooth' })
+  }, [focusParagraph, paragraphs])
+
   return (
     <div
+      ref={containerRef}
       className={cn(
         'max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-3',
         className,
@@ -87,6 +102,10 @@ export function SourceViewer({
           return (
             <li
               key={number}
+              ref={(node) => {
+                if (node) itemRefs.current.set(number, node)
+                else itemRefs.current.delete(number)
+              }}
               className={cn(
                 'flex gap-2.5 rounded-lg px-2 py-1.5 transition-colors',
                 focused ? 'bg-amber-50/80 ring-1 ring-amber-200' : '',
