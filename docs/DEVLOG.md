@@ -710,4 +710,131 @@
 1. 在 Render 创建 Web Service 完成公网部署，配置 `LLM_API_KEY` 并做公网冒烟验证；
 2. 实测真实大模型解析与合规检查质量，整理作品演示脚本与参赛材料。
 
+---
+
+## 2026-12-16 · 第七阶段（上线公网前解决多用户并发串数据问题的架构升级）
+
+### 0. 问题背景：为什么要改架构
+
+应用定位是「免登录即可体验」，公网上线后所有访客共用同一个后端进程与同一个 SQLite 文件。在原有单租户设计下，7 个模块的数据都存放在全局表里（`student_profile` 的 `id = 1` 固定单行、`plan_items` / `calendar_nodes` 等表整表 `DELETE` 后重写），**任何两个访客的读写都会互相覆盖**：
+
+| 风险场景 | 原有行为 | 后果 |
+| --- | --- | --- |
+| A 打开页面触发 `GET /api/workspace` | 拉取到的是全局数据 | A 看到陌生人 B 的画像、计划、对话记录 |
+| A 保存计划触发 `PUT /api/workspace/plan` | 事务内 `DELETE FROM plan_items` 全表清空再插入 | 直接抹掉 B 的全部计划 |
+| A 清空工作台数据 | 整表清空 | 全站用户数据被清空 |
+
+结论：这不是并发性能问题，而是**数据正确性问题**，属于上线前的阻塞项。改造目标是在不引入账号体系、不提高体验门槛的前提下，让每个访客拥有彼此不可见的数据空间。
+
+### 1. 方案选型
+
+| 候选方案 | 优点 | 缺点 | 结论 |
+| --- | --- | --- | --- |
+| 引入登录 / JWT | 身份可靠 | 违背「免登录即可体验」的低门槛定位，需登录才能演示 | 排除 |
+| 按 IP 隔离 | 无需前端改造 | 同校园网 / 同 NAT 出口的师生会串数据，评委与同学同处一网即冲突；IP 会变，历史数据丢失 | 排除 |
+| **匿名工作区 ID（选用）** | 零门槛、纯前端生成、无需后端发号；每个浏览器天然一个独立 ID | 清空浏览器数据即丢失云端数据（可接受：本地 localStorage 本就是同一套语义） | **采用** |
+
+实现方式：前端首次访问时生成随机匿名 ID 并持久化在 localStorage，所有请求通过 HTTP 头 `X-Workspace-Id` 携带；后端按该 ID 分区存储。
+
+### 2. 后端改造（`backend/db.py`）
+
+**（1）新增分区主表**
+
+```sql
+CREATE TABLE IF NOT EXISTS workspace_store (
+    workspace_id TEXT    NOT NULL,
+    section      TEXT    NOT NULL,
+    payload      TEXT    NOT NULL,
+    item_count   INTEGER NOT NULL DEFAULT 0,
+    updated_at   TEXT    NOT NULL,
+    PRIMARY KEY (workspace_id, section)
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_store_workspace ON workspace_store (workspace_id);
+```
+
+设计取舍：一个 `(workspace_id, section)` 一行，payload 以 JSON 无损保存，与前端 localStorage 结构完全一致地往返。相对旧版「每模块一张规范化明细表」的结构，**分区键直接进入主键**，任何读写语句都必然带 `workspace_id` 条件，从结构上杜绝越权访问；代价是放弃了旧表的字段级索引（如按 `date` 查日历），但这些索引在当前查询模式下并未被业务使用。
+
+**（2）保留旧表 + 自动一次性迁移**
+
+- 旧表（`student_profile` / `plan_items` / `competition_plans` / `calendar_nodes` / `parsed_notices` / `compliance_reports` / `advisor_messages` / `profile_records` / `competition_projects` / `workspace_sections` / `workspace_meta`）**全部保留在库中**，未做删除，作为只读历史快照兼容旧版本；
+- `init_db()` 时执行一次性迁移：把旧表中 `initialized = 1` 的模块数据读出、规范化后写入 `workspace_id = 'default'`；
+- 迁移幂等性由 `app_meta` 表中的 `migration:workspace_store:v1` 标记保证——即使后续 `default` 工作区被清空，也不会从旧表重复回灌；
+- 新增 `app_meta(key, value, updated_at)` 表承载迁移标记。
+
+**（3）对外接口全部按 workspace_id 隔离**
+
+| 函数 | 说明 |
+| --- | --- |
+| `read_section(workspace_id, section)` | 只读该工作区的行；行不存在时返回 `initialized: false` 与该 section 的空结构 |
+| `read_all(workspace_id)` | 汇总该工作区 7 个模块 |
+| `write_section(workspace_id, section, data)` | `INSERT ... ON CONFLICT(workspace_id, section) DO UPDATE`，单事务整段替换，**只影响本工作区** |
+| `clear_section(workspace_id, section)` | 新增：`DELETE ... WHERE workspace_id = ? AND section = ?` |
+| `clear_workspace(workspace_id)` | 新增：`DELETE ... WHERE workspace_id = ?` |
+
+**（4）其他**
+
+- 新增 `is_valid_workspace_id()` / `normalize_workspace_id()`，正则 `^[a-zA-Z0-9_-]{4,64}$`；所有对外接口内部再做一次兜底（非法 ID 一律降级为 `default`），绝不产生越界读写；
+- 新增 `count_section_items()`，统一各 section 的条目计数口径（profile 有值计 1；assistant 为 notices + checks + messages 之和；projects 统计 `projects` 长度）；
+- 连接新增 `timeout=30.0` 与 `PRAGMA busy_timeout=10000`，配合原有 WAL 模式，缓解多请求并发写时的 `database is locked`。
+
+### 3. 后端改造（`backend/main.py`）
+
+- 新增常量 `WORKSPACE_HEADER = "X-Workspace-Id"` 与解析函数 `_workspace_id(request)`：
+
+  | 请求头情况 | 使用的 workspace_id |
+  | --- | --- |
+  | 合法（`[a-zA-Z0-9_-]{4,64}`） | 原样使用（去首尾空白后） |
+  | 未提供 / 空串 | `default` |
+  | 格式非法（过短、超长、含空格 / 分号 / 点 / 路径穿越等） | `default`（不抛错，保证旧客户端与探活脚本不被 400 打断） |
+
+- `GET /api/workspace`、`GET|PUT /api/workspace/{section}` 全部改为带 `request: Request` 参数并传入 `_workspace_id(request)`；
+- 新增 `DELETE /api/workspace/{section}`（清空单模块）与 `DELETE /api/workspace`（清空整个工作区），均只作用于当前工作区；
+- `/api/health` 新增返回 `multiWorkspace: true`、`workspaceHeader: "X-Workspace-Id"`、`workspaceCount`（已存在数据的工作区数量，便于运维观测）。
+
+### 4. 前端改造（`src/lib/api.ts`）
+
+- 新增 `getWorkspaceId()`：读取 localStorage 键 `competimind:v1:workspaceId`；不存在或格式非法时生成并覆盖写入；localStorage 被禁用（隐私模式）时退化为会话内内存 ID，**不抛错、不阻塞渲染**；
+- ID 格式 `ws_` + 20 位随机字符（字符集仅小写字母 + 数字，规避大小写敏感与 URL 歧义），随机源优先 `crypto.getRandomValues`（密码学安全），约 26^20 ≈ 2^94 的熵，不可枚举；极老旧环境退回 `Math.random` 仅作兼容；
+- 新增 `withWorkspaceHeaders()`，在底层 `request()` 中对 `/workspace` 与 `/workspace/*` 路径**自动注入 `X-Workspace-Id` 头**（保留调用方已有的 `Content-Type` 等头），因此 `pushSection()` 与 `runBootstrap()` 无需改动即自动携带；
+- `HealthInfo` 补充 `multiWorkspace?` / `workspaceHeader?` / `workspaceCount?` 字段；`WorkspaceResponse` 补充 `workspaceId?` 回显；
+- **离线降级逻辑完全未改动**：后端不可达时仍是纯 localStorage 模式。
+
+### 5. 验证记录
+
+| 验证项 | 命令 / 方式 | 结果 |
+| --- | --- | --- |
+| 前端 lint | `npm run lint` | `Found 0 warnings and 0 errors.`（88 files / 116 rules） |
+| 前端构建 | `npm run build` | 成功（`tsc -b && vite build`，`built in 6.21s`），0 报错 |
+| 数据库迁移 | `db.init_db()` | 建表成功；旧表 7 个模块数据迁入 `default`（plan 2 / planning 2 / calendar 18 / assistant 8 / projects 2 / profile 1 / archives 0），`workspaceCount = 1` |
+| 健康检查 | `curl /api/health` | `multiWorkspace: true`、`workspaceHeader: X-Workspace-Id`、`sqliteReady: true` |
+| A 写 / B 写 / 各自读 | curl `X-Workspace-Id: test_user_a` vs `test_user_b` | A 读回只见 `comp_a_1` / `comp_a_2`（itemCount 2），B 读回只见 `comp_b_1`（itemCount 1），互不干扰 |
+| 7 个模块全量写入 | curl PUT 全部 section | A 的 7 个模块均 `initialized: true`；B 汇总读取时除自己写过的模块外全部 `initialized: false`、`data` 为空结构 |
+| 单模块清空隔离 | A `DELETE /api/workspace/calendar` | A 变为 `initialized: false`；B 的 calendar 节点 `node_b` 完好无损 |
+| 整工作区清空隔离 | A `DELETE /api/workspace` | A 7 个模块全部 `initialized: false`（`cleared: 6`）；B 的数据完全不受影响 |
+| 请求头校验矩阵 | curl 11 种取值 | 合法 ID 原样使用；`abc`（过短）、`has space here`、`bad;drop`、`a.b.c.d`、`../../etc/passwd`、65 位超长、无头、空头**全部回退 `default`**；64 位为合法上限 |
+| 未知 section | `GET /api/workspace/unknown` | 404，提示可选值（行为未变） |
+| 测试数据清理 | SQL 按 workspace_id 删除 | `test_user_a` / `test_user_b` / 64 位测试 ID 行全部删除，库中仅剩 `default` 7 行，`workspaceCount = 1` |
+
+验证边界：本次仅做接口级（curl）隔离验证与前端静态检查，**未做浏览器端 E2E 测试（未安装 puppeteer）**，未做多进程压测。
+
+### 6. 本次未做（边界）
+
+- 未引入账号体系、未做跨设备同步：工作区 ID 存于浏览器 localStorage，换浏览器或清空站点数据即视为新用户；
+- 未做工作区 ID 的服务端配额与过期清理（匿名 ID 无限增长问题），后续可加定期清理长期未访问的工作区；
+- 未删除旧的规范化明细表（保留兼容），后续稳定运行一段时间后可考虑归档；
+- 未读取、未打印 `backend/.env`；未运行任何可能泄露环境变量的命令。
+
+### 7. 已知限制
+
+- 匿名工作区 ID 本质是「持有即拥有」的凭据，不具备账号的找回能力；若 ID 泄露（如通过抓包），他人可读写该工作区数据。HTTPS 部署可大幅降低链路泄露风险；
+- `default` 工作区是所有未携带合法请求头的请求的公共兜底空间，公网上几乎只会被旧客户端或探活脚本命中，但不应写入敏感数据；
+- `payload` 为 JSON 列，若后续需要对某个字段做高频筛选或聚合，需要再抽取列或加生成列索引。
+
+### 8. 下一步
+
+1. 公网部署后用真实浏览器验证：两个不同浏览器（或隐身窗口）各自生成工作区 ID，确认互不可见；
+2. 观察 `workspaceCount` 增长趋势，评估是否需要加入匿名工作区的过期清理策略；
+3. 继续推进比赛材料与演示脚本。
+
+
 

@@ -10,6 +10,9 @@
  * 3. 提供 PDF / Word 文档解析接口调用（POST /api/documents/extract）。
  * 4. 第四阶段：提供 4 个多智能体大模型接口调用（POST /api/ai/*），
  *    并缓存 /api/health 中的 llmConfigured / llmModel 状态，供双引擎自动降级判断。
+ * 5. 多用户隔离：免登录即可体验，但每个浏览器会生成并持久化一个随机匿名工作区 ID
+ *    （localStorage `competimind:v1:workspaceId`），所有 /api/workspace* 请求都通过
+ *    HTTP 头 `X-Workspace-Id` 携带，后端据此分区存储，不同用户互不串数据。
  */
 
 import { useSyncExternalStore } from 'react'
@@ -37,6 +40,83 @@ const AI_TIMEOUT_MS = 60000
 const SYNC_DEBOUNCE_MS = 700
 
 /* ------------------------------------------------------------------ */
+/* 匿名多工作区隔离（免登录 + 互不串数据）                             */
+/* ------------------------------------------------------------------ */
+
+/** 匿名工作区 ID 的 localStorage 键 */
+export const WORKSPACE_ID_STORAGE_KEY = 'competimind:v1:workspaceId'
+/** 标识匿名工作区的请求头名称（与后端严格一致） */
+export const WORKSPACE_ID_HEADER = 'X-Workspace-Id'
+/** 与后端一致的格式校验：仅字母、数字、下划线、短横线，长度 4~64 */
+const WORKSPACE_ID_PATTERN = /^[a-zA-Z0-9_-]{4,64}$/
+/** 随机段字符集（仅小写字母 + 数字，避免大小写敏感或 URL 歧义） */
+const WORKSPACE_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
+/** 随机段长度：约 26^20 ≈ 2^94 的熵，足够作为匿名身份且不可枚举 */
+const WORKSPACE_ID_RANDOM_LENGTH = 20
+
+/**
+ * 生成一个安全的随机匿名工作区 ID，形如 `ws_xxxxxxxxxxxxxxxxxxxx`。
+ * 优先使用 crypto.getRandomValues（密码学安全随机数）；
+ * 极老旧环境下退回 Math.random，仅用于兼容，不影响隔离语义。
+ */
+function generateWorkspaceId(): string {
+  const bytes = new Uint8Array(WORKSPACE_ID_RANDOM_LENGTH)
+  const cryptoObj = window.crypto
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(bytes)
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256)
+    }
+  }
+  let random = ''
+  for (let index = 0; index < bytes.length; index += 1) {
+    random += WORKSPACE_ID_ALPHABET[bytes[index] % WORKSPACE_ID_ALPHABET.length]
+  }
+  return `ws_${random}`
+}
+
+let cachedWorkspaceId: string | null = null
+
+/**
+ * 获取当前浏览器的匿名工作区 ID（首次访问时生成并持久化到 localStorage）。
+ *
+ * - 已存在且格式合法：直接复用，保证同一用户刷新 / 重开浏览器都读回自己的数据；
+ * - 不存在或格式非法（被手动改坏）：重新生成并覆盖；
+ * - localStorage 不可用（隐私模式等）：退化为会话内内存 ID，本次会话内仍保持隔离，
+ *   不会抛错、不会阻塞渲染。
+ */
+export function getWorkspaceId(): string {
+  if (cachedWorkspaceId) return cachedWorkspaceId
+
+  let stored: string | null = null
+  try {
+    stored = window.localStorage.getItem(WORKSPACE_ID_STORAGE_KEY)
+  } catch {
+    stored = null
+  }
+
+  const workspaceId = stored && WORKSPACE_ID_PATTERN.test(stored) ? stored : generateWorkspaceId()
+  if (workspaceId !== stored) {
+    try {
+      window.localStorage.setItem(WORKSPACE_ID_STORAGE_KEY, workspaceId)
+    } catch {
+      // 存储被禁用：仅保留内存态 ID，本次会话内有效
+    }
+  }
+
+  cachedWorkspaceId = workspaceId
+  return workspaceId
+}
+
+/** 给请求头注入 X-Workspace-Id（保留调用方已有的其它头） */
+function withWorkspaceHeaders(init?: RequestInit): RequestInit {
+  const headers = new Headers(init?.headers)
+  headers.set(WORKSPACE_ID_HEADER, getWorkspaceId())
+  return { ...init, headers }
+}
+
+/* ------------------------------------------------------------------ */
 /* 运行状态（供顶栏 / 侧边栏徽标订阅）                                 */
 /* ------------------------------------------------------------------ */
 
@@ -49,6 +129,12 @@ export interface HealthInfo {
   sqliteReady: boolean
   database: string
   tables: string[]
+  /** 后端是否支持基于 X-Workspace-Id 的匿名多工作区隔离 */
+  multiWorkspace?: boolean
+  /** 标识匿名工作区的请求头名称（默认 X-Workspace-Id） */
+  workspaceHeader?: string
+  /** 已存在数据的匿名工作区数量 */
+  workspaceCount?: number
   pdfSupported: boolean
   docxSupported: boolean
   textSupported: boolean
@@ -131,8 +217,10 @@ export function useLlmModel(): string | null {
 async function request(path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  // 所有 /api/workspace* 请求自动携带匿名工作区 ID，实现多用户数据隔离
+  const finalInit = path === '/workspace' || path.startsWith('/workspace/') ? withWorkspaceHeaders(init) : init
   try {
-    return await fetch(`${API_BASE}${path}`, { ...init, signal: controller.signal })
+    return await fetch(`${API_BASE}${path}`, { ...finalInit, signal: controller.signal })
   } finally {
     window.clearTimeout(timer)
   }
@@ -193,6 +281,8 @@ interface SectionSnapshot {
 }
 
 interface WorkspaceResponse {
+  /** 后端实际使用的匿名工作区 ID（回显，便于排查） */
+  workspaceId?: string
   sections: Partial<Record<WorkspaceSection, SectionSnapshot>>
   serverTime: string
 }

@@ -13,6 +13,14 @@
     复制 backend/.env.example 为 backend/.env 并填写 LLM_API_KEY；
     未配置密钥、超时或接口异常时，/api/ai/* 返回结构化错误，前端自动降级到本地规则引擎。
 
+多用户隔离（公网上线后的核心约束）：
+    应用免登录即可体验，因此所有 /api/workspace* 请求都通过 HTTP 头 `X-Workspace-Id`
+    标识匿名工作区（由前端在浏览器 localStorage 中随机生成并持久化）。
+    后端对该头做严格格式校验（仅 [a-zA-Z0-9_-]{4,64}）：
+    - 合法：按该 ID 隔离读写；
+    - 未提供 / 非法：回退为共享的 `default` 工作区（保证旧客户端与接口探活不受影响）；
+    不同工作区之间的读取、写入、清空完全隔离、互不影响。
+
 AI 防刷（第五阶段新增）：
     /api/ai/* 四个接口按客户端 IP 做内存滑动窗口限流，
     每分钟上限由环境变量 AI_RATE_LIMIT_PER_MIN 配置（默认 20），超限返回 HTTP 429。
@@ -91,6 +99,13 @@ class HealthResponse(BaseModel):
     sqliteReady: bool = Field(description="SQLite 是否就绪（建表成功且可读写）")
     database: str = Field(description="数据库文件相对路径")
     tables: list[str] = Field(default_factory=list, description="已建立的数据表")
+    multiWorkspace: bool = Field(
+        default=True, description="是否支持基于 X-Workspace-Id 的匿名多工作区隔离"
+    )
+    workspaceHeader: str = Field(
+        default="X-Workspace-Id", description="标识匿名工作区的请求头名称"
+    )
+    workspaceCount: int = Field(default=0, description="已存在数据的匿名工作区数量")
     pdfSupported: bool = Field(description="是否支持 PDF 文本提取（pypdf）")
     docxSupported: bool = Field(description="是否支持 Word 文本提取（python-docx）")
     textSupported: bool = Field(description="是否支持 .txt / .md 纯文本")
@@ -138,6 +153,9 @@ def health() -> HealthResponse:
         sqliteReady=ready,
         database=str(db.DB_PATH.relative_to(ROOT_DIR)).replace("\\", "/"),
         tables=db.list_tables() if ready else [],
+        multiWorkspace=True,
+        workspaceHeader=WORKSPACE_HEADER,
+        workspaceCount=db.count_workspaces() if ready else 0,
         pdfSupported=_module_available("pypdf"),
         docxSupported=_module_available("docx"),
         textSupported=True,
@@ -150,8 +168,11 @@ def health() -> HealthResponse:
 
 
 # --------------------------------------------------------------------------- #
-# 工作台数据持久化
+# 工作台数据持久化（按 X-Workspace-Id 隔离）
 # --------------------------------------------------------------------------- #
+
+# 标识匿名工作区的请求头名称（前端在 localStorage 中随机生成并持久化后自动携带）
+WORKSPACE_HEADER = "X-Workspace-Id"
 
 
 def _ensure_section(section: str) -> None:
@@ -162,24 +183,54 @@ def _ensure_section(section: str) -> None:
         )
 
 
+def _workspace_id(request: Request) -> str:
+    """从请求头解析匿名工作区 ID。
+
+    - 合法（[a-zA-Z0-9_-]{4,64}）：按该 ID 隔离读写；
+    - 未提供 / 空串：回退为共享的 `default`；
+    - 格式非法：同样回退为 `default`（不抛错，避免旧客户端或探活脚本 400）。
+    """
+    raw = request.headers.get(WORKSPACE_HEADER)
+    if raw is None:
+        return db.DEFAULT_WORKSPACE_ID
+    if db.is_valid_workspace_id(raw.strip()):
+        return raw.strip()
+    return db.DEFAULT_WORKSPACE_ID
+
+
 @app.get("/api/workspace", tags=["工作台数据"])
-def get_workspace() -> dict[str, Any]:
-    """一次汇总拉取全部模块数据（profile / plan / planning / calendar / assistant / archives / projects）。"""
-    return db.read_all()
+def get_workspace(request: Request) -> dict[str, Any]:
+    """一次汇总拉取当前工作区下全部模块数据（profile / plan / planning / calendar / assistant / archives / projects）。"""
+    return db.read_all(_workspace_id(request))
 
 
 @app.get("/api/workspace/{section}", tags=["工作台数据"])
-def get_section(section: str) -> dict[str, Any]:
-    """读取单个模块的数据。"""
+def get_section(section: str, request: Request) -> dict[str, Any]:
+    """读取当前工作区下单个模块的数据。"""
     _ensure_section(section)
-    return db.read_section(section)
+    return db.read_section(_workspace_id(request), section)
 
 
 @app.put("/api/workspace/{section}", tags=["工作台数据"])
-def put_section(section: str, payload: Any = Body(...)) -> dict[str, Any]:
-    """整体保存单个模块的数据（事务内整段替换，并记录 updated_at）。"""
+def put_section(
+    section: str, request: Request, payload: Any = Body(...)
+) -> dict[str, Any]:
+    """整体保存当前工作区下单个模块的数据（事务内整段替换，并记录 updated_at）。"""
     _ensure_section(section)
-    return db.write_section(section, payload)
+    return db.write_section(_workspace_id(request), section, payload)
+
+
+@app.delete("/api/workspace/{section}", tags=["工作台数据"])
+def delete_section(section: str, request: Request) -> dict[str, Any]:
+    """清空当前工作区下单个模块的数据（仅影响该工作区）。"""
+    _ensure_section(section)
+    return db.clear_section(_workspace_id(request), section)
+
+
+@app.delete("/api/workspace", tags=["工作台数据"])
+def delete_workspace(request: Request) -> dict[str, Any]:
+    """清空当前工作区的全部模块数据（仅影响该工作区）。"""
+    return db.clear_workspace(_workspace_id(request))
 
 
 # --------------------------------------------------------------------------- #
